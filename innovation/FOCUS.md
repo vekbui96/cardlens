@@ -48,6 +48,11 @@ flight, and specs of 2-3 bigger slices (rules 3-5 below).
 Write each as a spec (LOOP.md 5.7, 2-3 Size M slices, see "Bigger slices" above). Check open and closed
 issues first and build on what is live; the "Already live" line under each says what not to re-propose.
 
+**Next spec (set 2026-11-30 by Ve): 4. Price watch and card price history.** It is the next spec to
+open, once every slice of the set goals spec #342 is deployed or closed ("One spec in flight" above);
+not before, and no other new spec ahead of it. 2-3 Size M slices, no polish. Insights (#334) and bulk
+add (#351) are done; set goals (#342) is being built.
+
 1. **Collection insights, without rarity or type.** A screen (or a Home section that leads to one) that
    answers "what is my collection?": value and count by set; most valuable cards; how concentrated the
    value is (top 10 cards = n% of the total); price coverage; what was added this month and what it is
@@ -131,12 +136,13 @@ section 1 "Specs"), so one approval should unlock several builds.
   order. Put anything Manual / needs Ve in the FIRST slice and name it plainly.
 - **Done or approved already** (never re-propose): value over time #108, want list #142, first-run
   onboarding #153, v2 consistency #166, collector showcase #191, card details v2 #203, loading and
-  perceived speed #243, Collection and Home polish #266.
+  perceived speed #243, Collection and Home polish #266, collection insights #334, set goals and want
+  list #342, bulk add / import / export #351.
 
 ## Priorities (in order, for new ideas)
 
-1. **Growth features from the list above** (insights, set goals and want list, bulk add / import /
-   export, price watch and history, trade builder).
+1. **Growth features from the list above**; the next spec is **price watch and card price history**
+   (after #342's slices ship, see "Next spec").
 2. **Smaller features on live screens** that add a capability (a new sort, filter, total, shortcut or
    link between screens that answers a collector's question).
 3. **Value, movement and set completion follow-ups** that add information, not only layout. Percent
