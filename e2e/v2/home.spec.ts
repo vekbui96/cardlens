@@ -452,9 +452,16 @@ test.describe("home @visual", () => {
  */
 const VALUE_TOKEN = "value-history-visual";
 
-/** `YYYY-MM-DD` for a day `back` days before today, in this machine's local time. */
+/**
+ * "Today" for the value-history shots. Pinned so the width of the (hidden)
+ * date labels, and so the centred readout line, does not change with the day
+ * the suite runs on.
+ */
+const VALUE_TODAY = new Date(2026, 2, 15, 12, 0, 0);
+
+/** `YYYY-MM-DD` for a day `back` days before the pinned today, in this machine's local time. */
 function localDay(back: number): string {
-  const d = new Date();
+  const d = new Date(VALUE_TODAY);
   d.setDate(d.getDate() - back);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -484,6 +491,7 @@ function seededValueRows() {
 }
 
 async function connectWithValueHistory(page: Page, rows: unknown[]): Promise<void> {
+  await page.clock.setFixedTime(VALUE_TODAY);
   await page.addInitScript((token) => {
     localStorage.setItem(
       "cardlens:v1:sync-settings",
