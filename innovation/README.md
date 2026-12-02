@@ -572,10 +572,13 @@ only front-end-only issues.
 **The task's RunLevel is not what keeps the session unprivileged.** On server-pc, Windows gives this admin
 account a full token for non-interactive logons (scheduled tasks) whatever the RunLevel says: no UAC split
 token is created. So `run-loop.ps1` (which may itself hold an admin token) starts `claude` through
-`LowRights.cs`: a SAFER normal-user token (Administrators deny-only, privileges reduced to
-SeChangeNotifyPrivilege) at Medium integrity, stdio redirected to files. It reads the child's real token
-back, logs it (`reduced child pid ... token: ...` in the run log) and kills the child and fails the run if
-Administrators is enabled, the integrity is above Medium or any non-standard privilege is present. Every
+`LowRights.cs` (the shared kit's launcher, pinned in `kit.lock.json`): a filtered LUA token from
+CreateRestrictedToken (Administrators deny-only, privileges reduced to SeChangeNotifyPrivilege) at Medium
+integrity, the child created suspended, stdio redirected to files. The child's real token is checked before it
+is resumed, read back again and logged (`reduced child pid ... token: elevated=0 ... adminState=deny-only` in
+the run log); the child is killed and the run fails if TokenElevation is not 0, Administrators is enabled, the
+integrity is above Medium or any non-standard privilege is present. (Until 2026-12 this was a SAFER
+normal-user token, which reads `elevated=1` even when reduced, so that could not be checked.) Every
 process the session starts (its PowerShell tool, the scripts, git, npm) inherits that token.
 The claude session and the daily task have no admin rights. Restarting the `cardlens` service needs them,
 so the server deploy runs in the separate elevated task, which takes no arguments:
