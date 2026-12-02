@@ -21,13 +21,14 @@ import { MetricsStore, metricsRouter } from "./metricsStore.ts";
 import { MaultClient } from "./mault.ts";
 import { ValueHistoryJob, ValueHistoryStore, valueHistoryRouter } from "./valueHistory.ts";
 import { CardIndexLookup } from "./cardIndexLookup.ts";
+import { bearerToken, corsPolicy, listenHost, originAllowed, tokenMatches, TRUST_PROXY } from "./security.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
+/** 127.0.0.1 unless HOST says otherwise; see security.ts listenHost. */
+const HOST = listenHost(process.env);
 const SESSION_TTL_MS = Number(process.env.COMPANION_SESSION_TTL_SECONDS ?? 300) * 1000;
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? "http://localhost:5173")
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
+/** Allowlist by default (security.ts corsPolicy); CORS_STRICT=false reflects any Origin. */
+const CORS_POLICY = corsPolicy(process.env);
 const POKEMONTCG_BASE = "https://api.pokemontcg.io/v2";
 const POKEMONTCG_API_KEY = process.env.POKEMONTCG_API_KEY ?? "";
 const MAX_INPUT_LENGTH = 100;
@@ -142,7 +143,9 @@ export function createApp(
   valueHistory: ValueHistoryStore = new ValueHistoryStore(VALUE_HISTORY_FILE),
 ) {
   const app = express();
-  app.set("trust proxy", true);
+  // Loopback only (security.ts TRUST_PROXY): Funnel's X-Forwarded-For is
+  // believed, a client's own is not, so it cannot choose its rate-limit bucket.
+  app.set("trust proxy", TRUST_PROXY);
   // 8kb suits the companion relay, but a full collection sync is a few thousand
   // rows; the route-level row cap is the real bound.
   app.use(express.json({ limit: "4mb" }));
@@ -158,16 +161,21 @@ export function createApp(
    */
   app.use(compression());
   app.use(securityHeaders);
-  // The relay carries only user-typed card names, uses unguessable short-lived
-  // codes, and is rate-limited — so by default we reflect any Origin. This is
-  // important for the Meta glasses WebView, whose fetch may present an unexpected
-  // or `null` Origin that a strict allowlist would reject. Set CORS_STRICT=true to
-  // restrict to ALLOWED_ORIGINS.
-  const strict = process.env.CORS_STRICT === "true" && !ALLOWED_ORIGINS.includes("*");
+  // An allowlist (security.ts corsPolicy): the Pages origin live, plus the
+  // localhost dev origins when ALLOWED_ORIGINS is unset. A refused Origin still
+  // gets its answer; the browser just may not read it. The first few refused
+  // origins are logged, so a device presenting an unexpected Origin (the glasses
+  // WebView was the worry when this reflected everything) shows up in the log;
+  // CORS_STRICT=false is the escape hatch.
+  const refusedOrigins = new Set<string>();
   app.use(
     cors({
       origin(origin, cb) {
-        if (!strict || !origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
+        if (originAllowed(origin, CORS_POLICY)) return cb(null, true);
+        if (origin && refusedOrigins.size < 20 && !refusedOrigins.has(origin)) {
+          refusedOrigins.add(origin);
+          console.warn(`[cardlens] CORS: no headers for Origin ${JSON.stringify(origin.slice(0, 200))}`);
+        }
         return cb(null, false);
       },
       // PATCH/DELETE exist for the Target watchlist. Widening this list only
@@ -177,9 +185,41 @@ export function createApp(
     }),
   );
 
+  /**
+   * Stores whose file exists but could not be read (storeFile.ts). Health fails
+   * while any is listed, so the deploy verifier rolls back and the hub alerts;
+   * the store's own routes answer 503. Names only: the reason is in the log,
+   * and this route is public.
+   */
+  const unavailableStores = (): string[] =>
+    [
+      ["collection", collection.unavailableReason],
+      ["binders", binders.unavailableReason],
+      ["shares", shares.unavailableReason],
+    ]
+      .filter(([, reason]) => reason)
+      .map(([name]) => name as string);
+
   app.get("/api/health", (_req, res) => {
+    const unavailable = unavailableStores();
+    if (unavailable.length > 0) {
+      res.status(503).json({ ok: false, sessions: store.size, unavailable });
+      return;
+    }
     res.json({ ok: true, sessions: store.size });
   });
+
+  /** 503 instead of serving or writing a store that could not be read at boot. */
+  function requireStores(...needed: ("collection" | "binders" | "shares")[]) {
+    return (_req: Request, res: Response, next: NextFunction): void => {
+      const down = unavailableStores().filter((n) => needed.includes(n as "collection"));
+      if (down.length > 0) {
+        res.status(503).json({ error: "store_unavailable", unavailable: down });
+        return;
+      }
+      next();
+    };
+  }
 
   // --- Companion session relay ---------------------------------------------
   const companionLimiter = rateLimiter(60, 60_000);
@@ -233,9 +273,9 @@ export function createApp(
       res.status(503).json({ error: "collection_sync_disabled" });
       return;
     }
-    const header = req.get("authorization") ?? "";
-    const presented = header.startsWith("Bearer ") ? header.slice(7) : "";
-    if (presented !== COLLECTION_TOKEN) {
+    // Constant time (security.ts tokenMatches): `!==` returns at the first
+    // differing character, which leaks the token a byte at a time.
+    if (!tokenMatches(bearerToken(req.get("authorization")), COLLECTION_TOKEN)) {
       res.status(401).json({ error: "unauthorized" });
       return;
     }
@@ -244,7 +284,7 @@ export function createApp(
 
   const collectionLimiter = rateLimiter(120, 60_000);
 
-  app.get("/api/collection", collectionLimiter, requireToken, (req, res) => {
+  app.get("/api/collection", collectionLimiter, requireToken, requireStores("collection"), (req, res) => {
     const raw = req.query.since;
     const since = typeof raw === "string" ? Number(raw) : 0;
     const rows = Number.isFinite(since) && since > 0 ? collection.since(since) : collection.all();
@@ -253,24 +293,30 @@ export function createApp(
 
   app.use(valueHistoryRouter(valueHistory, { auth: requireToken, limiter: collectionLimiter }));
 
-  app.post("/api/collection/merge", collectionLimiter, requireToken, (req, res) => {
-    const body = req.body as { rows?: unknown };
-    if (!Array.isArray(body?.rows)) {
-      res.status(400).json({ error: "invalid_rows" });
-      return;
-    }
-    if (body.rows.length > MAX_ROWS_PER_REQUEST) {
-      res.status(413).json({ error: "too_many_rows", max: MAX_ROWS_PER_REQUEST });
-      return;
-    }
-    // Invalid rows are dropped, not fatal: one malformed row should not reject
-    // a sync carrying hundreds of good ones.
-    const incoming = body.rows.flatMap((r) => parseRow(r) ?? []);
-    const dropped = body.rows.length - incoming.length;
-    if (dropped > 0) console.warn(`[cardlens] collection merge dropped ${dropped} invalid row(s)`);
-    const rows = collection.merge(incoming);
-    res.json({ rows, at: Date.now(), dropped });
-  });
+  app.post(
+    "/api/collection/merge",
+    collectionLimiter,
+    requireToken,
+    requireStores("collection"),
+    (req, res) => {
+      const body = req.body as { rows?: unknown };
+      if (!Array.isArray(body?.rows)) {
+        res.status(400).json({ error: "invalid_rows" });
+        return;
+      }
+      if (body.rows.length > MAX_ROWS_PER_REQUEST) {
+        res.status(413).json({ error: "too_many_rows", max: MAX_ROWS_PER_REQUEST });
+        return;
+      }
+      // Invalid rows are dropped, not fatal: one malformed row should not reject
+      // a sync carrying hundreds of good ones.
+      const incoming = body.rows.flatMap((r) => parseRow(r) ?? []);
+      const dropped = body.rows.length - incoming.length;
+      if (dropped > 0) console.warn(`[cardlens] collection merge dropped ${dropped} invalid row(s)`);
+      const rows = collection.merge(incoming);
+      res.json({ rows, at: Date.now(), dropped });
+    },
+  );
 
   // --- Usage metrics ---------------------------------------------------------
   /**
@@ -306,14 +352,14 @@ export function createApp(
    */
   const binderImageLimiter = rateLimiter(600, 60_000);
 
-  app.get("/api/binders", binderLimiter, requireToken, (req, res) => {
+  app.get("/api/binders", binderLimiter, requireToken, requireStores("binders"), (req, res) => {
     const raw = req.query.since;
     const since = typeof raw === "string" ? Number(raw) : 0;
     const rows = Number.isFinite(since) && since > 0 ? binders.since(since) : binders.all();
     res.json({ binders: rows, at: Date.now() });
   });
 
-  app.post("/api/binders/merge", binderLimiter, requireToken, (req, res) => {
+  app.post("/api/binders/merge", binderLimiter, requireToken, requireStores("binders"), (req, res) => {
     const body = req.body as { binders?: unknown };
     if (!Array.isArray(body?.binders)) {
       res.status(400).json({ error: "invalid_binders" });
@@ -526,9 +572,7 @@ export function createApp(
       res.status(503).json({ error: "target_bot_disabled" });
       return;
     }
-    const header = req.get("authorization") ?? "";
-    const presented = header.startsWith("Bearer ") ? header.slice(7) : "";
-    if (presented !== TARGET_TOKEN) {
+    if (!tokenMatches(bearerToken(req.get("authorization")), TARGET_TOKEN)) {
       res.status(401).json({ error: "unauthorized" });
       return;
     }
@@ -633,7 +677,7 @@ export function createApp(
    * consulted for it at all.
    */ const shareLimiter = rateLimiter(120, 60_000);
 
-  app.post("/api/share", shareLimiter, requireToken, (req, res) => {
+  app.post("/api/share", shareLimiter, requireToken, requireStores("shares"), (req, res) => {
     const body = req.body as { setId?: unknown; setName?: unknown };
     const setId = typeof body?.setId === "string" ? body.setId.trim().slice(0, 40) : "";
     const setName = typeof body?.setName === "string" ? body.setName.trim().slice(0, 120) : "";
@@ -644,7 +688,7 @@ export function createApp(
     res.json(shares.createOrReuse(setId, setName));
   });
 
-  app.get("/api/share", shareLimiter, requireToken, (_req, res) => {
+  app.get("/api/share", shareLimiter, requireToken, requireStores("shares"), (_req, res) => {
     res.json({ shares: shares.live() });
   });
 
@@ -657,23 +701,29 @@ export function createApp(
    * normal first-time case and has to say so — a dead link handed to another
    * collector is the silent failure this codebase keeps being bitten by.
    */
-  app.post("/api/share/binder", shareLimiter, requireToken, (req, res) => {
-    const body = req.body as { binderId?: unknown };
-    const binderId = typeof body?.binderId === "string" ? body.binderId.trim().slice(0, 64) : "";
-    if (!binderId) {
-      res.status(400).json({ error: "binder_id_required" });
-      return;
-    }
+  app.post(
+    "/api/share/binder",
+    shareLimiter,
+    requireToken,
+    requireStores("shares", "binders"),
+    (req, res) => {
+      const body = req.body as { binderId?: unknown };
+      const binderId = typeof body?.binderId === "string" ? body.binderId.trim().slice(0, 64) : "";
+      if (!binderId) {
+        res.status(400).json({ error: "binder_id_required" });
+        return;
+      }
 
-    const binder = binders.all().find((b) => b.id === binderId && isLiveBinder(b));
-    if (!binder) {
-      res.status(409).json({ error: "binder_not_synced" });
-      return;
-    }
+      const binder = binders.all().find((b) => b.id === binderId && isLiveBinder(b));
+      if (!binder) {
+        res.status(409).json({ error: "binder_not_synced" });
+        return;
+      }
 
-    res.json(shares.createOrReuseBinder(binder.id, binder.name));
-  });
-  app.delete("/api/share/:id", shareLimiter, requireToken, (req, res) => {
+      res.json(shares.createOrReuseBinder(binder.id, binder.name));
+    },
+  );
+  app.delete("/api/share/:id", shareLimiter, requireToken, requireStores("shares"), (req, res) => {
     const id = String(req.params.id ?? "").slice(0, 64);
     if (!shares.revoke(id)) {
       res.status(404).json({ error: "not_found" });
@@ -682,7 +732,7 @@ export function createApp(
     res.json({ revoked: id });
   });
 
-  app.get("/api/share/:id", shareLimiter, (req, res) => {
+  app.get("/api/share/:id", shareLimiter, requireStores("shares", "binders", "collection"), (req, res) => {
     const id = String(req.params.id ?? "").slice(0, 64);
     const share = shares.get(id);
     // 404 for revoked and for never-existed alike: distinguishing them would
@@ -1208,7 +1258,9 @@ export function createApp(
 if (!process.env.VITEST) {
   const store = new SessionStore(SESSION_TTL_MS);
   setInterval(() => store.sweep(), 60_000).unref();
-  createApp(store).listen(PORT, () => {
-    console.log(`[cardlens] companion+proxy server on http://localhost:${PORT}`);
+  createApp(store).listen(PORT, HOST, () => {
+    console.log(
+      `[cardlens] companion+proxy server on http://${HOST.includes(":") ? `[${HOST}]` : HOST}:${PORT}`,
+    );
   });
 }

@@ -173,7 +173,7 @@ export default defineConfig({
         VITE_DEV_PORT: String(WEB_PORT),
         // Point this checkout's dev server at this checkout's API server, or a
         // second checkout's browser proxies /api to the first one's data.
-        VITE_SERVER_TARGET: `http://localhost:${API_PORT}`,
+        VITE_SERVER_TARGET: `http://127.0.0.1:${API_PORT}`,
       },
     },
   ],

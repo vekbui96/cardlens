@@ -109,6 +109,35 @@ fine, and server-first scanning looks like a recognition regression. Check
 - **ICMP is blocked** on SERVER-PC — ping is useless as a liveness check. Use SSH, or curl the funnel URL.
 - **Never hardcode the server's LAN IP — always `ssh server-pc`.** The DHCP lease has moved three times (`.41` → `.42` → `.54`, measured 2026-08-19). Every command in this file and in `docs/runbook.md` used to read `ssh vebui@192.168.86.41`; once the lease moved they all timed out against a perfectly healthy box, which is indistinguishable from an outage and cost a full triage pass to rule out. The `server-pc` alias in `~/.ssh/config` supplies the user and resolves `server-pc.lan`, which has survived all three moves. A DHCP reservation on the router is the real fix; until then, an IP written down anywhere is a latent false alarm.
 - Published via Tailscale Funnel: `https://server-pc.tail0e4194.ts.net` (:8080) and `:8443` (:8787).
+
+### Network exposure (hardened 2026-12-02, `server/security.ts`)
+
+- **cardlens listens on `127.0.0.1:8787` only** (it was `[::]`, every interface).
+  `HOST` overrides it (e.g. `HOST=0.0.0.0` for a phone on the LAN against a dev
+  checkout). The only public path is Funnel :8443, on this box.
+- **Funnel :8443 must target `http://127.0.0.1:8787`, not `localhost`.** On
+  Windows `localhost` resolves to `::1` first; with nothing on `::1`, each new
+  connection waits on a refused IPv6 attempt (measured 2026-12-02: 2.1s through
+  .NET, 0.26s through curl, 2ms via 127.0.0.1). Same for any script that calls
+  the server: use 127.0.0.1. `.server-setup\06-tailscale-funnel.ps1` publishes it
+  that way.
+- **CORS is an allowlist**: `ALLOWED_ORIGINS` exactly when set (live: the Pages
+  origin); unset (dev, e2e), Pages plus `localhost:5173/4173/5273`. It used to
+  reflect any Origin unless `CORS_STRICT=true`. A refused Origin is logged (first
+  20). Escape hatch if a device ever presents an unexpected Origin:
+  `CORS_STRICT=false` in `.env`, then re-run `04-install-services.ps1`.
+- **`trust proxy` is `loopback`**: Funnel's `X-Forwarded-For` is believed, a
+  client's own is not, so nobody can pick their own rate-limit bucket.
+- **Tokens are compared in constant time** (`tokenMatches`, sha256 both sides).
+- **Irreplaceable stores refuse a corrupt file.** If `collection.json`,
+  `binders.json` or `shares.json` exists but cannot be parsed (invalid JSON,
+  zero bytes, not an array, or no valid row at all), that store holds nothing,
+  NEVER writes, its routes answer 503 `store_unavailable`, and `/api/health`
+  answers 503 `{ ok: false, unavailable: [...] }`. The log has a `!!! … store
+REFUSED` line with the reason. It used to start empty, and the next sync then
+  overwrote the real file (and an empty binder list let the orphan sweep delete
+  binder images). Recovery: see the runbook. `metrics.json` and
+  `value-history.json` boot but record nothing while corrupt.
 - **NordVPN on the laptop blocks Tailscale**, which makes `ts.net` names resolve to the tailnet IP and time out. Test external reachability with `curl --resolve <host>:<port>:199.38.181.54`.
 - PowerShell 5.1: a `gh --jq` filter containing quotes, spaces or `\(…)` gets
   split into stray arguments ("unknown argument"). Use

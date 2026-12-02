@@ -4,7 +4,7 @@ import { fileURLToPath, URL } from "node:url";
 
 // The companion relay + optional catalog proxy live in `server/` (default port 8787).
 // In dev we proxy `/api/*` there so the browser talks to one origin (matches production).
-const API_TARGET = process.env.VITE_SERVER_TARGET ?? "http://localhost:8787";
+const API_TARGET = process.env.VITE_SERVER_TARGET ?? "http://127.0.0.1:8787";
 
 // Base public path. Root by default (Vercel/Netlify/local); set VITE_BASE to the
 // repo subpath for GitHub Pages, e.g. "/cardlens/".

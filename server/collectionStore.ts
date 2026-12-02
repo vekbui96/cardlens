@@ -1,14 +1,4 @@
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  writeSync,
-} from "node:fs";
-import { dirname } from "node:path";
+import { logUnavailable, readArrayStore, StoreUnavailableError, writeFileAtomic } from "./storeFile.ts";
 import { canonicalFinish } from "../src/models/finishes.ts";
 import {
   mergePrintings,
@@ -91,36 +81,30 @@ export class CollectionStore {
     this.load();
   }
 
+  /**
+   * Set when collection.json exists but cannot be understood. The store then
+   * holds nothing, never writes, and the routes answer 503: starting empty and
+   * persisting would replace the real file, and devices only re-push rows
+   * stamped after their watermark, so those rows would never come back.
+   */
+  get unavailableReason(): string | null {
+    return this.unavailable;
+  }
+  private unavailable: string | null = null;
+
   private load(): void {
-    if (!existsSync(this.filePath)) return;
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(this.filePath, "utf8"));
-      this.rows = Array.isArray(parsed) ? parsed.flatMap((r) => parseRow(r) ?? []) : [];
-    } catch {
-      // A corrupt file must not stop the service booting. Devices still hold
-      // their own copies, so the next sync repopulates this.
-      console.warn(`[cardlens] collection file unreadable at ${this.filePath} — starting empty`);
-      this.rows = [];
+    const read = readArrayStore(this.filePath, parseRow);
+    if (read.kind === "ok") this.rows = read.rows;
+    if (read.kind === "corrupt") {
+      this.unavailable = read.reason;
+      logUnavailable("collection", this.filePath, read.reason);
     }
   }
 
-  /**
-   * Write to a temp file, flush it to disk, then rename over the target.
-   * Rename is atomic, so a power cut leaves either the old file or the new one
-   * — never a half-written one.
-   */
+  /** Temp → fsync → rename (storeFile.ts). Never while unavailable. */
   private persist(): void {
-    const dir = dirname(this.filePath);
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    const tmp = `${this.filePath}.tmp`;
-    const fd = openSync(tmp, "w");
-    try {
-      writeSync(fd, JSON.stringify(this.rows));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, this.filePath);
+    if (this.unavailableReason) throw new StoreUnavailableError("collection", this.unavailableReason);
+    writeFileAtomic(this.filePath, JSON.stringify(this.rows));
   }
 
   all(): OwnedPrinting[] {
@@ -138,6 +122,7 @@ export class CollectionStore {
 
   /** Merge incoming rows, persist, and return the full converged set. */
   merge(incoming: OwnedPrinting[]): OwnedPrinting[] {
+    if (this.unavailableReason) throw new StoreUnavailableError("collection", this.unavailableReason);
     this.rows = pruneTombstones(mergePrintings(this.rows, incoming));
     this.persist();
     return this.rows;

@@ -62,6 +62,33 @@ Spring API with no root mapping, not an outage.
 ssh server-pc "powershell -NoProfile -Command \"Get-Service cardlens,solid-website-api,recognition | Format-Table Name,Status\""
 ```
 
+### 3b. Health says `"ok": false` with `unavailable`?
+
+```json
+{ "ok": false, "sessions": 0, "unavailable": ["collection"] }
+```
+
+A store file was corrupt at boot (`server/storeFile.ts`). The server refused
+it rather than starting empty and overwriting it; its routes answer 503. The
+reason is in `D:\services\logs\cardlens.err.log` (`!!! collection store
+REFUSED`). **Do not delete the file** (that strands device rows; see "Touching
+collection data" in the ship skill). Elevated:
+
+```powershell
+# 1. keep the bad file for inspection
+Copy-Item D:\services\data\collection.json D:\services\backups\collection.corrupt-$(Get-Date -Format yyyyMMdd-HHmmss).json
+# 2. newest good copy: the nightly backup, or the loop's pre-deploy snapshot
+Get-ChildItem D:\services\backups -File | Sort-Object LastWriteTime -Descending | Select-Object -First 10 Name,LastWriteTime
+# 3. put a good copy back (check it parses first), then restart
+Get-Content -Raw <good-copy> | ConvertFrom-Json | Out-Null
+Copy-Item <good-copy> D:\services\data\collection.json
+Restart-Service cardlens
+```
+
+Devices re-push only rows stamped after their watermark, so rows written
+between the backup and the corruption come back only from a device that still
+has them unsynced.
+
 ### 4. Is it just this laptop?
 
 NordVPN breaks Tailscale, so `ts.net` names resolve to an unreachable tailnet

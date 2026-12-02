@@ -130,12 +130,20 @@ export class MetricsStore {
         this.days[day] = bucket;
       }
     } catch {
-      // Metrics are history, not data: an unreadable file starts empty rather
-      // than stopping the service that holds the collection.
-      console.warn(`[cardlens] metrics file unreadable at ${this.filePath} — starting empty`);
+      // Metrics are history, not data: an unreadable file must not stop the
+      // service that holds the collection. But it is not overwritten either:
+      // nothing is recorded until someone looks (it may be one bad byte away
+      // from months of counts).
+      console.warn(
+        `[cardlens] metrics file unreadable at ${this.filePath}; leaving it untouched and recording nothing`,
+      );
       this.days = {};
+      this.readOnly = true;
     }
   }
+
+  /** Set when the file on disk could not be parsed. Nothing is written then. */
+  private readOnly = false;
 
   /** Temp → fsync → rename, the same as every other store here. */
   private persist(): void {
@@ -158,6 +166,7 @@ export class MetricsStore {
   }
 
   add(batch: MetricsDays, now = Date.now()): void {
+    if (this.readOnly) return;
     for (const [day, counts] of Object.entries(batch)) addInto((this.days[day] ??= {}), counts);
     this.prune(now);
     this.persist();
