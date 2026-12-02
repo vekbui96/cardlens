@@ -202,7 +202,9 @@ sessions, the innovation loop, `NT SERVICE\ollama`) could read them. Found and
 fixed 2026-12-02, after the same fix in commons-api.
 
 The fix gives that key a protected ACL: SYSTEM and Administrators only, subkeys
-included (`scripts/service-acl.ps1`, tested in `server/serviceAcl.test.ts`). `nssm
+included (the shared ServiceOps module from `vekbui96/homelab`, vendored in
+`vendor/ps-service-ops/` and loaded by `scripts/service-acl.ps1`; tested in
+`server/serviceAcl.test.ts`, drift-checked in `server/psServiceOps.test.ts`). `nssm
 set` keeps it; `nssm install` (a reinstall after `nssm remove`) recreates the key
 with the broad ACL, so `04-install-services.ps1` re-applies it for cardlens on
 every run and fails loudly if the key is still readable. All elevated:

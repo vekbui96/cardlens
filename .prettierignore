@@ -17,3 +17,7 @@ public/card-index/
 # the codebase and lints, formats and tars all of them — `npm run verify` came
 # back with 7,142 errors, none of them from code anyone had written.
 .claude/worktrees
+
+# Vendored from vekbui96/homelab (scripts/sync-ps-service-ops.ps1); its own CI checks the style and a
+# drift check (server/psServiceOps.test.ts) refuses hand edits.
+vendor
