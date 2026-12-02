@@ -100,6 +100,23 @@ function New-PrivateKeyDacl([string[]]$Readers = @()) {
   return $d
 }
 
+function Get-HealthBodyText($Content) {
+  # Windows PowerShell 5.1's Invoke-WebRequest returns .Content as byte[] for a content type
+  # it does not treat as text (the contact API's actuator type did exactly this, and a
+  # healthy service read as down and was rolled back). Decode before parsing.
+  if ($null -eq $Content) { return '' }
+  if ($Content -is [byte[]]) { return [Text.Encoding]::UTF8.GetString($Content) }
+  return [string]$Content
+}
+
+function Test-HealthOkBody($Content) {
+  # True only for a cardlens /api/health body whose "ok" is the boolean true.
+  $text = Get-HealthBodyText $Content
+  if (-not $text) { return $false }
+  try { $j = $text | ConvertFrom-Json } catch { return $false }
+  return ($null -ne $j) -and ($j.ok -is [bool]) -and $j.ok
+}
+
 # ---------------------------------------------------------------- live (Windows)
 
 function Get-ServiceParamsPath([string]$Service) { "SYSTEM\CurrentControlSet\Services\$Service\Parameters" }

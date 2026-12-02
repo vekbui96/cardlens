@@ -51,7 +51,7 @@ function Test-Healthy {
   while ((Get-Date) -lt $deadline) {
     try {
       $r = Invoke-WebRequest -UseBasicParsing -Uri $HealthUrl -TimeoutSec 5
-      if ($r.StatusCode -eq 200 -and (($r.Content | ConvertFrom-Json).ok -eq $true)) { return $true }
+      if ($r.StatusCode -eq 200 -and (Test-HealthOkBody $r.Content)) { return $true }
     } catch { }
     Start-Sleep -Seconds 2
   }

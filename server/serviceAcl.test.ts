@@ -82,6 +82,24 @@ describe.skipIf(!available)("service-acl.ps1", { timeout: 30_000 }, () => {
     expect(out.denyEveryone).toEqual([]);
   });
 
+  it("reads a health body given as a string or as byte[] (Windows PowerShell 5.1)", () => {
+    const out = run(`
+      $bytes = [Text.Encoding]::UTF8.GetBytes('{"ok":true,"uptime":5}')
+      @{ r = @(
+        (Test-HealthOkBody '{"ok":true}'),
+        (Test-HealthOkBody $bytes),
+        (Test-HealthOkBody ([byte[]]$bytes)),
+        (Test-HealthOkBody '{"ok":false}'),
+        (Test-HealthOkBody ([Text.Encoding]::UTF8.GetBytes('{"ok":false}'))),
+        (Test-HealthOkBody '{"ok":"true"}'),
+        (Test-HealthOkBody '<html>'),
+        (Test-HealthOkBody ''),
+        (Test-HealthOkBody $null)
+      ) | ForEach-Object { [bool]$_ }; text = (Get-HealthBodyText $bytes) } | ConvertTo-Json -Compress`);
+    expect(out.r).toEqual([true, true, true, false, false, false, false, false, false]);
+    expect(out.text).toBe('{"ok":true,"uptime":5}');
+  });
+
   it("classifies read rights", () => {
     const out = run(`
       @{ r = @('KA','KR','KX','GA','GR','GX','CC','0x1','0x80000000','0x20019','KW','RC','0x2','WDWO','') |

@@ -47,7 +47,7 @@ Check 'service' ($svc -and $svc.Status -eq 'Running') $(if ($svc) { [string]$svc
 
 try {
   $r = Invoke-WebRequest -UseBasicParsing -Uri $HealthUrl -TimeoutSec 5
-  $ok = $r.StatusCode -eq 200 -and (($r.Content | ConvertFrom-Json).ok -eq $true)
+  $ok = $r.StatusCode -eq 200 -and (Test-HealthOkBody $r.Content)
   Check 'health' $ok "$HealthUrl -> $($r.StatusCode)"
 } catch { Check 'health' $false "$HealthUrl -> $($_.Exception.Message)" }
 
