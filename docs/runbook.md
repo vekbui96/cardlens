@@ -165,6 +165,48 @@ pick up `.env` changes; re-run `04-install-services.ps1` (or
 `06-install-recognition.ps1`). A restart alone once left every Target route
 returning 503 with the code correctly deployed.
 
+### The service's secrets live in a registry key that must stay private
+
+NSSM keeps `AppEnvironmentExtra` (every value from `.env`: `COLLECTION_TOKEN`,
+`TARGET_TOKEN`, `TARGET_BOT_TOKEN`, `POKEMONTCG_API_KEY`, `MAULT_*`) in
+`HKLM\SYSTEM\CurrentControlSet\Services\cardlens\Parameters`. By default that key
+inherits Read for `BUILTIN\Users`, so any unelevated process on the box (Claude
+sessions, the innovation loop, `NT SERVICE\ollama`) could read them. Found and
+fixed 2026-12-02, after the same fix in commons-api.
+
+The fix gives that key a protected ACL: SYSTEM and Administrators only, subkeys
+included (`scripts/service-acl.ps1`, tested in `server/serviceAcl.test.ts`). `nssm
+set` keeps it; `nssm install` (a reinstall after `nssm remove`) recreates the key
+with the broad ACL, so `04-install-services.ps1` re-applies it for cardlens on
+every run and fails loudly if the key is still readable. All elevated:
+
+```powershell
+# make it private: backs up the old ACL as SDDL, restricts, restarts, checks health,
+# and puts the old ACL back by itself if health fails. Safe to re-run.
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\projects\cardlens\scripts\secure-service-key.ps1
+# undo (the backup path is printed by the command above)
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\projects\cardlens\scripts\secure-service-key.ps1 -RestoreKeyAcl D:\backups\cardlens\cardlens-params-acl-<time>.sddl
+```
+
+After-check, **no elevation needed** (non-admin read denied, service Running,
+`/api/health` ok; exit 0 = pass):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\projects\cardlens\scripts\check-key-acl.ps1
+```
+
+- **Changing a secret:** edit `D:\services\cardlens\.env` from an elevated editor
+  (the file is SYSTEM + Administrators only), then re-run `04-install-services.ps1`.
+  It writes the new value with `nssm set` and re-asserts the private ACL. Never
+  `Set-ItemProperty` the key by hand from a script that is not elevated, and never
+  pass a secret on a command line (it lands in PSReadLine history).
+- **Never `reg export` that key** as a backup: the export holds every secret in
+  plain text. The backups in `D:\backups\cardlens\` are ACLs (SDDL) only.
+- Side effect: unelevated `nssm get cardlens …` and `Get-ItemProperty` on that key
+  now fail with access denied. The ops hub's architecture map reads three NSSM
+  settings that way and shows cardlens without its Runs/Directory details unless it
+  runs elevated.
+
 **The target bot is not a service** and does not survive an unattended reboot.
 It drives a headed Chromium because PerimeterX captchas headless, so it needs
 the console session. SSH lands in session 0, which has no desktop:
