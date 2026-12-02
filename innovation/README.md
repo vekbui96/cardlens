@@ -640,6 +640,20 @@ so the server deploy runs in the separate elevated task, which takes no argument
   deploy.ps1 and the elevated `deploy-server.ps1` share one classifier (`lib.ps1`
   `Split-ProtectedByLiveImpact`).
 
+## Shared kit (kit.lock.json)
+
+CardLens's loop is a heavy fork of the shared innovation-loop kit (product memory, PR previews, AUTONOMY,
+reporting). It now adopts the kit file by file: `kit.lock.json` pins a kit version and lists the files the
+kit owns here, each with the SHA-256 of its LF-normalized text. Today that is the browser lock
+(`browser-lock.mjs`, `test-browser-lock.mjs`) and `verify-kit.ps1`; everything else is still CardLens's own.
+Order and reasons: `D:\projects\plans\2026-12-02-server-architecture\phase4\loop-kit.md` (CardLens last).
+
+- **Never edit a kit-owned file here.** Change the kit (`~\.claude\skills\loop-scaffold\kit`, moving to the
+  homelab repo), seal a release, then `tools\sync-kit.ps1 -Destination <checkout>\innovation -Version <v>`
+  (`-Add <file>` to adopt one more file) in a branch, and PR.
+- **Check:** `powershell -ExecutionPolicy Bypass -File innovation\verify-kit.ps1` prints `KIT PASS <version>`;
+  a hand edit prints `KIT FAIL`.
+
 ## Where things are
 
 | Path                                                                     | What                                                                              |
