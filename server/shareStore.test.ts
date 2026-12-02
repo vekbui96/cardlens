@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -115,11 +115,27 @@ describe("ShareStore", () => {
     expect(share?.kind === "set" && share.setId).toBe("me5");
   });
 
-  it("boots on a corrupt file rather than throwing", () => {
-    // Collection sync is the important thing on this server; an unreadable
-    // share list must not stop it starting.
-    rmSync(file, { force: true });
+  it("boots with no file yet", () => {
     const store = new ShareStore(join(dir, "missing", "shares.json"));
+    expect(store.unavailableReason).toBeNull();
     expect(store.live()).toEqual([]);
+  });
+
+  it("refuses a corrupt file: unavailable, never writes, leaves the file as it was", () => {
+    // Starting empty used to overwrite shares.json on the next share, killing
+    // every link already sent.
+    writeFileSync(file, '[{"id":"abc","kind":"set"');
+    const store = new ShareStore(file);
+    expect(store.unavailableReason).toMatch(/invalid JSON/);
+    expect(() => store.createOrReuse("me5", "Pitch Black")).toThrow(/shares store is unavailable/);
+    expect(readFileSync(file, "utf8")).toBe('[{"id":"abc","kind":"set"');
+  });
+
+  it("writes atomically: valid JSON on disk and no temp file left behind", () => {
+    const store = new ShareStore(file);
+    const share = store.createOrReuse("me5", "Pitch Black");
+    expect(existsSync(`${file}.tmp`)).toBe(false);
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { id: string }[];
+    expect(saved.map((s) => s.id)).toEqual([share.id]);
   });
 });

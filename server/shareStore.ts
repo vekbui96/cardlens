@@ -1,6 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { dirname } from "node:path";
+import { logUnavailable, readArrayStore, StoreUnavailableError, writeFileAtomic } from "./storeFile.ts";
 
 /**
  * Live shares — a set's progress, or a binder offered for trade.
@@ -74,24 +73,33 @@ export class ShareStore {
     this.load();
   }
 
+  /**
+   * Set when shares.json exists but cannot be understood (storeFile.ts). The
+   * store then never writes and the share routes answer 503: starting empty
+   * would overwrite the file on the next share and kill every link already sent.
+   */
+  get unavailableReason(): string | null {
+    return this.unavailable;
+  }
+  private unavailable: string | null = null;
+
   private load(): void {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(this.filePath, "utf8"));
-      if (!Array.isArray(parsed)) return;
-      for (const row of parsed) if (isShare(row)) this.shares.set(row.id, withKind(row));
-    } catch {
-      // No file yet, or corrupt. An unreadable share list must not stop the
-      // server booting — collection sync is the important thing here.
+    const read = readArrayStore(this.filePath, (row) => (isShare(row) ? withKind(row) : null));
+    if (read.kind === "ok") for (const share of read.rows) this.shares.set(share.id, share);
+    if (read.kind === "corrupt") {
+      this.unavailable = read.reason;
+      logUnavailable("shares", this.filePath, read.reason);
     }
   }
 
+  /**
+   * Temp → fsync → rename (storeFile.ts), so a power cut cannot leave a
+   * half-written shares.json. Throws, rather than warning, so a route never
+   * hands out a link that was not saved.
+   */
   private persist(): void {
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true });
-      writeFileSync(this.filePath, JSON.stringify([...this.shares.values()], null, 2), "utf8");
-    } catch (err) {
-      console.warn("[cardlens] could not persist shares:", err);
-    }
+    if (this.unavailable) throw new StoreUnavailableError("shares", this.unavailable);
+    writeFileAtomic(this.filePath, JSON.stringify([...this.shares.values()], null, 2));
   }
 
   /**

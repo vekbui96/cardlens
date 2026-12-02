@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -183,14 +183,21 @@ describe("BinderStore", () => {
     expect(store.since(deletedAt - 30_000).map((b) => b.deletedAt)).toEqual([deletedAt]);
   });
 
-  it("survives a corrupt file", () => {
+  it("refuses a corrupt file: unavailable, never writes, leaves the file as it was", () => {
+    // Truncated JSON, as a non-atomic write cut off by a power cut leaves. Starting
+    // empty here used to overwrite binders.json on the next merge, and the image
+    // sweep after it then deleted every binder image older than a week.
     const store = new BinderStore(file);
     store.merge([binder()]);
-    rmSync(file);
-    // Truncated JSON, as a power cut mid-write would leave — except rename
-    // makes that impossible, so this stands in for anything hand-edited.
-    new BinderStore(file).all();
-    expect(new BinderStore(join(dir, "missing.json")).all()).toEqual([]);
+    const good = readFileSync(file, "utf8");
+    writeFileSync(file, good.slice(0, Math.floor(good.length / 2)));
+    const reopened = new BinderStore(file);
+    expect(reopened.unavailableReason).toMatch(/invalid JSON/);
+    expect(reopened.all()).toEqual([]);
+    expect(reopened.referencedImages().size).toBe(0);
+    expect(() => reopened.merge([binder({ id: "b2" })])).toThrow(/binders store is unavailable/);
+    expect(readFileSync(file, "utf8")).toBe(good.slice(0, Math.floor(good.length / 2)));
+    expect(new BinderStore(join(dir, "missing.json")).unavailableReason).toBeNull();
   });
 
   it("reports the images its live binders still point at", () => {

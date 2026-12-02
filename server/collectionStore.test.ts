@@ -116,9 +116,27 @@ describe("CollectionStore", () => {
     expect(store.all()).toHaveLength(0);
   });
 
-  it("starts empty rather than throwing on a corrupt file", () => {
-    writeFileSync(file, "{ this is not json");
-    expect(new CollectionStore(file).all()).toEqual([]);
+  // A corrupt file used to start the store empty, and the next merge then
+  // overwrote the real collection with only the incoming rows.
+  it.each([
+    ["invalid JSON", "{ this is not json"],
+    ["a zero-byte file", ""],
+    ["not an array", JSON.stringify({ rows: [] })],
+    ["no valid row at all", JSON.stringify([{ nope: true }, { cardId: 5 }])],
+  ])("refuses %s: unavailable, never writes, leaves the file as it was", (_label, contents) => {
+    writeFileSync(file, contents);
+    const store = new CollectionStore(file);
+    expect(store.unavailableReason).toBeTruthy();
+    expect(store.all()).toEqual([]);
+    expect(() => store.merge([row()])).toThrow(/collection store is unavailable/);
+    expect(readFileSync(file, "utf8")).toBe(contents);
+    expect(existsSync(`${file}.tmp`)).toBe(false);
+  });
+
+  it("is available with no file yet, and with an empty array", () => {
+    expect(new CollectionStore(file).unavailableReason).toBeNull();
+    writeFileSync(file, "[]");
+    expect(new CollectionStore(file).unavailableReason).toBeNull();
   });
 
   it("drops invalid rows found in the file", () => {

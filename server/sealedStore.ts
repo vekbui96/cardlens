@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeFileAtomic } from "./storeFile.ts";
 import { classifySealed, normalizeSetName, type SealedPrice, type SetSealed } from "../src/models/sealed.ts";
 
 const BASE = "https://tcgcsv.com/tcgplayer";
@@ -57,9 +58,9 @@ export class SealedStore {
   }
 
   private write(setId: string, entry: CacheEntry): void {
+    // Temp → fsync → rename: a cut-off write must not leave half an entry.
     try {
-      mkdirSync(dirname(this.file(setId)), { recursive: true });
-      writeFileSync(this.file(setId), JSON.stringify(entry));
+      writeFileAtomic(this.file(setId), JSON.stringify(entry));
     } catch (err) {
       // A cache that cannot be written is slow, not broken.
       console.warn(`[cardlens] could not persist sealed for ${setId}:`, err);

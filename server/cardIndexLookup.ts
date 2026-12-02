@@ -22,12 +22,13 @@ export interface IndexCard {
   setName: string;
 }
 
-const DEFAULT_DIR = fileURLToPath(new URL("../public/card-index/", import.meta.url));
+/** A function, not a module constant: under Vitest's jsdom `import.meta.url` is not a file URL. */
+const defaultDir = (): string => fileURLToPath(new URL("../public/card-index/", import.meta.url));
 
 export class CardIndexLookup {
   private loading: Promise<Map<string, IndexCard>> | null = null;
 
-  constructor(private readonly dir: string = process.env.CARD_INDEX_DIR ?? DEFAULT_DIR) {}
+  constructor(private readonly dir: string = process.env.CARD_INDEX_DIR ?? defaultDir()) {}
 
   /**
    * The id → card map, loaded once. A failed load is not cached, so a missing

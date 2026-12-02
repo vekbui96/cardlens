@@ -107,9 +107,12 @@ describe("MetricsStore", () => {
     expect(Object.keys(saved.days)).toEqual([kept]);
   });
 
-  it("starts empty from a corrupt file instead of throwing", () => {
+  it("boots from a corrupt file but records nothing and leaves it as it was", () => {
     writeFileSync(file, "{not json");
-    expect(new MetricsStore(file).window(30, NOW).days).toEqual([]);
+    const store = new MetricsStore(file);
+    expect(store.window(30, NOW).days).toEqual([]);
+    store.add({ "2026-11-17": { "sync.ok": 1 } }, NOW);
+    expect(readFileSync(file, "utf8")).toBe("{not json");
   });
 
   it("drops unknown names found in the file", () => {

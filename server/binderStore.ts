@@ -1,14 +1,4 @@
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  writeSync,
-} from "node:fs";
-import { dirname } from "node:path";
+import { logUnavailable, readArrayStore, StoreUnavailableError, writeFileAtomic } from "./storeFile.ts";
 import {
   binderStamp,
   mergeBinders,
@@ -45,32 +35,30 @@ export class BinderStore {
     this.load();
   }
 
+  /**
+   * Set when binders.json exists but cannot be understood (storeFile.ts). The
+   * store then never writes and the routes answer 503. Starting empty would
+   * overwrite the real file on the next merge, and the orphan sweep that runs
+   * after a merge would delete every binder image older than a week.
+   */
+  get unavailableReason(): string | null {
+    return this.unavailable;
+  }
+  private unavailable: string | null = null;
+
   private load(): void {
-    if (!existsSync(this.filePath)) return;
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(this.filePath, "utf8"));
-      this.binders = Array.isArray(parsed) ? parsed.flatMap((b) => parseBinder(b) ?? []) : [];
-    } catch {
-      // A corrupt file must not stop the service booting. Devices hold their
-      // own copies, so the next sync repopulates this.
-      console.warn(`[cardlens] binder file unreadable at ${this.filePath} — starting empty`);
-      this.binders = [];
+    const read = readArrayStore(this.filePath, parseBinder);
+    if (read.kind === "ok") this.binders = read.rows;
+    if (read.kind === "corrupt") {
+      this.unavailable = read.reason;
+      logUnavailable("binders", this.filePath, read.reason);
     }
   }
 
-  /** Temp → fsync → rename, so a power cut leaves the old file or the new one, never half of one. */
+  /** Temp → fsync → rename (storeFile.ts). Never while unavailable. */
   private persist(): void {
-    const dir = dirname(this.filePath);
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    const tmp = `${this.filePath}.tmp`;
-    const fd = openSync(tmp, "w");
-    try {
-      writeSync(fd, JSON.stringify(this.binders));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, this.filePath);
+    if (this.unavailable) throw new StoreUnavailableError("binders", this.unavailable);
+    writeFileAtomic(this.filePath, JSON.stringify(this.binders));
   }
 
   all(): Binder[] {
@@ -84,6 +72,7 @@ export class BinderStore {
 
   /** Merge incoming binders, persist, and return the full converged set. */
   merge(incoming: Binder[]): Binder[] {
+    if (this.unavailable) throw new StoreUnavailableError("binders", this.unavailable);
     this.binders = pruneBinderTombstones(mergeBinders(this.binders, incoming));
     this.persist();
     return this.binders;
