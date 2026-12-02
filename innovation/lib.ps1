@@ -193,19 +193,23 @@ function Start-AndWait {
 
 # ---- reduced-token launcher (run-loop.ps1) ---------------------------------------------------------------
 # On this box a scheduled task's RunLevel does not matter: non-interactive logons of this admin account get
-# a FULL token. So the claude session is started under a SAFER normal-user, Medium-integrity token
-# (LowRights.cs), its real token is read back and logged, and anything that still looks elevated is killed.
+# a FULL token. So the claude session is started under a filtered (LUA), Medium-integrity token
+# (LowRights.cs, the shared innovation-loop kit's launcher, pinned in kit.lock.json), its real token is read
+# back and logged, and anything that still looks elevated is killed (fail closed).
+# Launcher: CreateRestrictedToken(LUA_TOKEN) + Medium integrity + user owner/default DACL, child created
+# SUSPENDED and resumed only after its token passes the check. (Until 2026-12 CardLens used a SAFER
+# normal-user token, which reads TokenElevation=1 even when reduced, so "elevated=0" could not be checked.)
 function Initialize-LowRights {
-    if (-not ('CardlensLowRights' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'LowRights.cs') }
+    if (-not ('InnovationLoopLowRights' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'LowRights.cs') }
 }
-function Get-TokenState { param([int]$ProcessId = 0) Initialize-LowRights; return [CardlensLowRights]::Inspect($ProcessId) }
-# Reduced = Administrators not enabled, integrity Medium or lower, and no privilege beyond what a standard
-# user has. (TokenElevation still reads 1 for a SAFER token derived from an elevated one, so it is logged
-# but not the test: the group, integrity and privilege list are what decide what the process can do.)
+function Get-TokenState { param([int]$ProcessId = 0) Initialize-LowRights; return [InnovationLoopLowRights]::Inspect($ProcessId) }
+# Reduced = TokenElevation 0 AND Administrators deny-only/absent AND integrity Medium or lower AND no privilege
+# beyond a standard user's. LowRights.cs runs the same test before resuming the child. (Same rule as the kit.)
 $script:StandardUserPrivileges = @('SeChangeNotifyPrivilege', 'SeShutdownPrivilege', 'SeUndockPrivilege', 'SeIncreaseWorkingSetPrivilege', 'SeTimeZonePrivilege')
 function Test-TokenReduced {
     param([string]$State)
-    if ($State -notmatch 'adminEnabled=False' -or $State -notmatch 'integrity=0x(2000|1000)\b') { return $false }
+    if ($State -notmatch '^elevated=0 ') { return $false }
+    if ($State -notmatch 'adminState=(deny-only|absent)\b' -or $State -notmatch 'integrity=0x(2000|1000)\b') { return $false }
     $m = [regex]::Match($State, 'privileges=(\S*)')
     if (-not $m.Success) { return $false }
     foreach ($p in ($m.Groups[1].Value -split ',' | Where-Object { $_ })) { if ($script:StandardUserPrivileges -notcontains $p) { return $false } }
@@ -218,7 +222,7 @@ function Start-ReducedAndWait {
     param([string]$File, [string]$ArgumentString, [string]$WorkDir, [string]$StdIn = '', [string]$StdOut, [string]$StdErr, [int]$TimeoutMinutes)
     Initialize-LowRights
     $cmdLine = '"' + $File + '" ' + $ArgumentString
-    $r = [CardlensLowRights]::Start($File, $cmdLine, $WorkDir, $StdIn, $StdOut, $StdErr) -split '\|', 3
+    $r = [InnovationLoopLowRights]::Start($File, $cmdLine, $WorkDir, $StdIn, $StdOut, $StdErr) -split '\|', 3
     $childPid = [int]$r[0]; $h = [long]$r[1]
     try {
         $state = ''
@@ -228,10 +232,10 @@ function Start-ReducedAndWait {
             & taskkill.exe /PID $childPid /T /F 2>&1 | Out-Null
             throw "child token is not reduced ($state); killed it (failing closed)"
         }
-        $code = [CardlensLowRights]::Wait($h, [uint32]($TimeoutMinutes * 60 * 1000))
+        $code = [InnovationLoopLowRights]::Wait($h, [uint32]($TimeoutMinutes * 60 * 1000))
         if ($code -eq -1) { & taskkill.exe /PID $childPid /T /F 2>&1 | Out-Null; return @{ TimedOut = $true; ExitCode = $null; Pid = $childPid; Token = $state } }
         return @{ TimedOut = $false; ExitCode = [int]$code; Pid = $childPid; Token = $state }
-    } finally { [CardlensLowRights]::CloseProcess($h) }
+    } finally { [InnovationLoopLowRights]::CloseProcess($h) }
 }
 # Plain HTTP GET/HEAD that never throws on 4xx/5xx. The loop never sends anything but GET/HEAD to prod.
 function Invoke-Http {
