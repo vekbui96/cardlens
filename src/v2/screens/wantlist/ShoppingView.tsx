@@ -69,7 +69,8 @@ export function ShoppingView({
           onChange={(e) => setTyped(e.target.value)}
         />
       </label>
-      <div role="status">
+      {/* data-singles-filter: the list passed in has its single wanted cards filtered too. */}
+      <div role="status" data-singles-filter="set-rarity">
         <p className={styles.headline} data-testid="shopping-total">
           Picked: {chosen.count} {chosen.count === 1 ? "card" : "cards"}, {amount(chosen.total)}
         </p>
