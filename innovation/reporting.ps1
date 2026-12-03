@@ -461,7 +461,7 @@ function Format-RunDataComment {
     [void]$sb.AppendLine('## Run data'); [void]$sb.AppendLine()
     [void]$sb.AppendLine((Get-RunDataContextLine $Data $RunId $Mode $Trigger)); [void]$sb.AppendLine()
     # the needs-Ve flag (run-loop.ps1): loud, right under the context line, before the numbers
-    if ($NeedsVe) { [void]$sb.AppendLine("> **NEEDS VE: the loop is stopped.** $NeedsVe"); [void]$sb.AppendLine() }
+    if ($NeedsVe) { [void]$sb.AppendLine("> **NEEDS VE: deploys are paused.** $NeedsVe"); [void]$sb.AppendLine() }
     $sessionDur = $null; if ($Data.DurationMs) { $sessionDur = [TimeSpan]::FromMilliseconds($Data.DurationMs) } else { $sessionDur = $Data.Wall }
     $tCost = Format-RunDataCost $t
     if ($Part) {
@@ -577,6 +577,7 @@ function Publish-LoopRunData {
         [string]$NeedsVe = '',   # the needs-Ve flag this run set (run-loop.ps1): a loud line at the top of every issue's comment
         [hashtable]$Approvals = @{},   # build issue -> 'label' | 'via-spec #<spec>' (run-loop.ps1); via-spec is noted
         [object[]]$WaitingOnSlice = @(),   # slices skipped as waiting-on-slice (run-loop.ps1 Get-SliceWaitRunData), recorded in run data
+        [hashtable]$ContextPacks = @{},   # build issue -> context-pack.ps1 New-ContextPackRecord (was a hub pack used)
         [hashtable]$QaLines = @{},   # Phase 3: issue -> QA verdict / UX review line(s) (product-qa.ps1); appended to its comment, or posted alone
         [int]$MaxIssues = 6, [int]$MaxProposals = 5,
         [switch]$NoPost
@@ -605,6 +606,7 @@ function Publish-LoopRunData {
                 createdIssues = $data.CreatedIssues; touchedIssues = $data.TouchedIssues; waitingOnVe = $Waiting; needsVe = $NeedsVe; waitingOnSlice = @($WaitingOnSlice | Where-Object { $_ })
                 approvals = @(if ($Approvals) { @($Approvals.Keys | Sort-Object | ForEach-Object { [ordered]@{ issue = [int]$_; approval = "$($Approvals[$_])" } }) })
                 qa = @(if ($QaLines) { @($QaLines.Keys | Sort-Object | ForEach-Object { [ordered]@{ issue = [int]$_; line = "$($QaLines[$_])" } }) })
+                contextPacks = @(if ($ContextPacks) { @($ContextPacks.Keys | Sort-Object | ForEach-Object { $row = [ordered]@{ issue = [int]$_ }; $v = $ContextPacks[$_]; if ($v) { foreach ($k in @($v.Keys)) { $row[$k] = $v[$k] } }; $row }) })
                 sessions = @(if ($data.PSObject.Properties.Name -contains 'Sessions') { @($data.Sessions | Select-Object Kind, Agent, Issue, Model, Status, HasResult, Turns, Input, Output, CacheRead, CacheWrite, Cost, Start, End, Models) }) }
             [IO.File]::WriteAllText("$base.json", ($summary | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))
         } catch { Write-RunDataLog "run data: could not write $base.json: $_" 'WARN' }

@@ -89,15 +89,16 @@ function WantedRow({
   const pending = card ? price === undefined && printings.isLoading : !details.isError;
 
   const cardName = card?.name;
+  const rarity = card?.rarity;
   useEffect(() => {
     if (pending) return;
     onResolved?.(
       cardId,
       cardName === undefined
         ? null
-        : { cardId, name: cardName, setName, collectorNumber: number, finish, price: price ?? null },
+        : { cardId, name: cardName, setName, collectorNumber: number, finish, price: price ?? null, rarity },
     );
-  }, [onResolved, cardId, pending, cardName, setName, number, finish, price]);
+  }, [onResolved, cardId, pending, cardName, setName, number, finish, price, rarity]);
 
   const name = card?.name ?? cardId;
   const detail = card

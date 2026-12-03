@@ -56,6 +56,7 @@ param(
 . "$PSScriptRoot\gate-rules.ps1"
 . "$PSScriptRoot\product-qa.ps1"      # Get-QaScope: is the PR user-facing (preview QA gate)
 . "$PSScriptRoot\preview-rules.ps1"   # Get-PreviewMergeGate
+. "$PSScriptRoot\pr-review.ps1"       # Get-PrReviewMergeGate
 Start-ScriptLog "merge-pr-$Issue-$Pr"
 Add-GhToPath
 $Repo = $script:Repo
@@ -165,6 +166,12 @@ try {
     $pv = Get-PreviewMergeGate -Record (Read-State "preview-qa-$Issue") -RunId "$env:INNOVATION_LOOP_RUN_ID" -HeadSha $headSha -UserFacing ($pvScope.UserFacing -and $pvScope.PreviewNeeded)
     Write-Log "preview QA gate: ok=$($pv.Ok) required=$($pv.Required) ($($pv.Why))"
     if (-not $pv.Ok) { Refuse "PREVIEW-QA: $($pv.Why)" }
+    # ---- 3d. the independent review (options.prReview): with a record of THIS run that requires it, a user-facing PR
+    # (front end or server) merges only after the runner's reviewer looked at this exact head and did not block it
+    # (pass / notes / unverified / skipped); a block takes the one fix round or fails the build (pr-review.ps1).
+    $rg = Get-PrReviewMergeGate -Record (Read-State "preview-qa-$Issue") -RunId "$env:INNOVATION_LOOP_RUN_ID" -HeadSha $headSha -UserFacing $pvScope.UserFacing
+    Write-Log "PR review gate: ok=$($rg.Ok) required=$($rg.Required) ($($rg.Why))"
+    if (-not $rg.Ok) { Refuse "PR-REVIEW: $($rg.Why)" }
     # ---- 4. CI on the exact head sha -----------------------------------------------------
     # CI is the e2e gate for EVERY change (the loop runs no Playwright suite locally). All three required
     # jobs (gate-rules.ps1 $CiRequiredJobs) must be completed + success on this exact head; a skipped,

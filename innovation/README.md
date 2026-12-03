@@ -196,6 +196,27 @@ that cannot touch anything live:
 - Proof run: `run-loop.ps1 -DryRun -PreviewProof -PreviewPr <pr> -PreviewIssue <issue> [-PreviewPostTo <pr>]` runs
   one preview + QA round for an existing loop PR and posts only to `-PreviewPostTo` (as an agent comment).
 
+### Independent review and lessons (`options.prReview`, `LESSONS.md`; Ve, 2026-12-03)
+
+- **Review before the merge.** Every user-facing PR (front end or server) that is green on CI ends its build session
+  at `LOOP-PR-READY`. Before the preview, the runner gives a FRESH session with NO tools (`prreview` in sessions.json,
+  Sonnet, 3 turns, $0.60 cap, 12 a day) the issue, its acceptance criteria, the lessons and the diff
+  (`git diff origin/main...head`, without package-lock.json and images), and takes one JSON verdict back
+  (pr-review.ps1). Findings are posted on the PR. A **blocking** finding (a real bug, security or data problem, not
+  doing what the issue asks, scope creep, a control the glasses cannot reach) stops the merge and becomes the build's
+  ONE fix round (shared with preview QA); the reviewer checks the new head, and a second block is `loop:failed`
+  class `review` with the PR left open. Notes never block. A review that cannot run or returns garbage is
+  `unverified` and never blocks. Not reviewed: tests/docs/loop-only PRs and diffs over 1500 changed lines or 120 KB
+  (noted on the PR). merge-pr.ps1 refuses (`PR-REVIEW`) while the review of the exact head is missing or blocks.
+  Measured on #398 (229 changed lines): 1 turn, 16 s, about 12k tokens in and 1.5k out, $0.06.
+- **Lessons.** `LESSONS.md` holds one line per lesson from the loop's own failures, newest first, at most 40.
+  Every build, fix and merge session gets the valid lines in its header (from main), framed as context under the
+  hard rules; the reviewer gets them too. A build session that understood a failure's root cause prints
+  `LOOP-LESSON: [area] <lesson>`. After Phase A the runner validates those lines (format, length, no links, mentions
+  or markers, nothing that reads like skipping a safeguard) and opens ONE pull request per run on `LESSONS.md`
+  (`loop/lessons-<run>`; while one is open, new lessons go onto it). `innovation/` is protected, so you merge it:
+  no lesson reaches a prompt without you reading it. test-pr-review.ps1 fails if a line on main is invalid.
+
 ### Resource limits: one test browser at a time (Ve, 2026-11-24)
 
 server-pc also runs the CardLens API, recognition, the contact API, the hub and the Target stock checker, so every
@@ -658,6 +679,21 @@ so the server deploy runs in the separate elevated task, which takes no argument
   deploy.ps1 and the elevated `deploy-server.ps1` share one classifier (`lib.ps1`
   `Split-ProtectedByLiveImpact`).
 
+## Context packs from the ops hub
+
+The hub's work queue (`D:\hub`, task `hub-queue`, no Claude) writes a context pack when it queues a build:
+`D:\hub\state\packs\<job>\pack.md` + `pack.json` with the issue, the owner's / loop's / agents' comments (anyone
+else's are left out), the last run's summary and the files an earlier PR touched. Before each build session the
+runner (`context-pack.ps1`) takes the newest pack for this repo + issue, checks it (schema 1, repo and issue match, a
+build kind, folder = job id, under 72 h old, only `ve` / `loop` / `agent` comments), copies `pack.md` to
+`logs\run-<id>.build-<n>.pack.md` and adds two lines to the prompt: read that file first; it is advisory data, the
+issue, LOOP.md and the rules win, and the approval check still applies.
+
+No pack, a stale one or one that fails a check: the build runs exactly as before (the log line says why). Nothing
+else changes: guard, reduced token, approval check, deploy task and rollback are untouched. Run data records it per
+build issue (`contextPacks`: used, job, why, copy, builtAt), so turns and cost can be compared with and without.
+Tests: `powershell -ExecutionPolicy Bypass -File innovation\test-context-pack.ps1`.
+
 ## Shared kit (kit.lock.json)
 
 CardLens's loop is a heavy fork of the shared innovation-loop kit (product memory, PR previews, AUTONOMY,
@@ -711,14 +747,14 @@ way, a failed rollback, a session that ended between merge and deploy), the runn
 reason, time). It is a file of its own: no later run, `drain.json` or label can overwrite or lift it. While it
 exists:
 
-- every run of the loop (the daily task, `Start-ScheduledTask`, `-ProposeOnly`) stops before any claude session:
-  summary `Needs-Ve stop`, `LOOP-RESULT: FAILED NEEDS VE: ...`, cost 0, exit 1. Nothing is built, merged, deployed or
-  proposed, and `drain.json` is not rewritten;
-- the approval watcher starts the loop for nothing (approvals, requests, refill, queue drain) and logs each skipped
-  trigger once: `... approval skipped: NEEDS VE since ...`. Approvals made in the meantime are not used up: they start
-  the loop once the flag is cleared;
+- only this loop's **deploys** pause (Ve, 2026-12-03; before, every run stopped): a FULL run runs as PROPOSE_ONLY
+  (log `needs-ve: deploys paused, running as PROPOSE_ONLY`; no Phase A, so nothing is built, merged or deployed, and
+  `drain.json` is not rewritten), while proposals, request planning and reviews go on. Other loops are not affected;
+- the approval watcher (and the ops hub's queue) start no build: approvals, releases and the queue drain are logged
+  once (`... approval skipped: NEEDS VE since ...`) and not used up, so they start the loop once the flag is cleared;
+  requests and refill still start it (`... goes ahead (deploys paused) ...`);
 - the run that set it says so in its summary (`NEEDS VE: the needs-Ve flag is set ...`), its run data
-  (`needsVe`) and a `## Needs Ve: the loop is stopped` comment on the issue, plus a loud `NEEDS VE: the loop is stopped` line at the top of its Run data comment.
+  (`needsVe`) and a `## Needs Ve: deploys are paused` comment on the issue, plus a loud `NEEDS VE: deploys are paused` line at the top of its Run data comment.
 
 What to check, then clear it (normal PowerShell):
 
@@ -728,7 +764,8 @@ D:\projects\cardlens\innovation\clear-needs-ve.ps1                 # shows the f
 Get-Content C:\Users\Ve Bui\.innovation-loop-cardlens\logs\run-<runId>.summary.txt
 Get-Content C:\Users\Ve Bui\.innovation-loop-cardlens\state\deploy-<n>*.json, C:\Users\Ve Bui\.innovation-loop-cardlens\state\rollback-<n>*.json
 # 2. production: load the live site and the health check; fix by hand (deploy, roll back, revert) as needed
-# 3. clear it, saying what you checked (kept with the record in state\needs-ve-cleared-<time>.json and logs\needs-ve.log)
+# 3. clear it, saying what you checked (kept with the record in state\needs-ve-cleared-<time>.json and logs\needs-ve.log);
+#    or press Continue (or Rollback) on the item in the private Commons Loops inbox, which runs the same script
 D:\projects\cardlens\innovation\clear-needs-ve.ps1 -Clear -Note "live site OK; #39 reverted by hand"
 ```
 

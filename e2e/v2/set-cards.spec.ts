@@ -264,6 +264,28 @@ test.describe("set cards @visual", () => {
     await expect(page.getByRole("main")).toHaveScreenshot("set-cards.png");
   });
 
+  test("a chase goal that cannot be saved", async ({ page }) => {
+    await installSet(page, 12);
+    // Storage that is full for the goals key only: the rest of the app still works.
+    await page.addInitScript(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key === "cardlens:v1:goals:v1") throw new DOMException("full", "QuotaExceededError");
+        original.call(this, key, value);
+      };
+    });
+    await openV2(page, ROUTE);
+    await expect(page.getByRole("heading", { name: "Page 2", level: 2 })).toBeVisible();
+    await page.getByRole("button", { name: "Chase this set" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Could not save this goal");
+    await expect(page.getByRole("button", { name: "Chase this set" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("set-cards-goal-unsaved.png");
+  });
+
   test("a set the catalog cannot reach", async ({ page }) => {
     // A mock-catalog set with the catalog failing: the screen's error state.
     // No live prices in the shot: the e2e server prices /api/printings from TCGdex (see stubNoPrintings).

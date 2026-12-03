@@ -618,6 +618,9 @@ $script:SessionDefaults = [ordered]@{
     # and a UX review of UI changes (plus a weekly sample); both read-only, JSON out, validated by the runner
     qa      = [ordered]@{ model = 'claude-haiku-5-5'; previewModel = 'claude-sonnet-5-5'; maxTurns = 25; timeoutMinutes = 15; minMinutes = 8; maxBudgetUsd = 0.50; maxPerDay = 8 }
     ux      = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 25; timeoutMinutes = 15; minMinutes = 8; maxBudgetUsd = 0.50; maxPerDay = 3 }
+    # the independent PR review before the merge (options.prReview, pr-review.ps1): tool-less, a fresh context, the issue
+    # and the diff in the prompt, one JSON verdict out; the diff is capped (pr-review.ps1), so the USD cap stays small
+    prreview = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 3; timeoutMinutes = 8; maxBudgetUsd = 0.60; maxPerDay = 12 }
 }
 
 # Run-wide switches from sessions.json's "options" object (all optional; these are the safe defaults).
@@ -647,9 +650,11 @@ $script:SessionDefaults = [ordered]@{
 #   change, plus a weekly UX sample of one workflow not reviewed for uxStaleDays (every uxSampleDays); product-qa.ps1.
 #   previewQa (needs qaUx): each build's PR is built as a mock-data preview on the tailnet (preview.ps1, ports 8460-8462)
 #   and QA drives it with Playwright BEFORE the merge; merge-pr.ps1 refuses a user-facing merge until the QA gate allows it.
+#   prReview (needs previewQa): a fresh, tool-less reviewer session (sessions.json prreview) reads the issue and the PR diff
+#   after CI and before the merge (pr-review.ps1); blocking findings take the one fix round, merge-pr.ps1 enforces it.
 $script:LoopOptionDefaults = [ordered]@{ proposeIssueDigest = $true; proposeMetricsDigest = $true; compactPrompts = $true; logKeepDays = 30; digestMaxIssues = 150; digestDeployedDays = 3
     productStore = $false; productCollectMinutes = 10; memoryAgent = $false; memoryMinDecisions = 5; memoryEveryDays = 7; requestIntake = $false
-    designSkills = $false; observerPm = $false; observeMetricPoints = 10; qaUx = $false; uxSampleDays = 7; uxStaleDays = 30; previewQa = $false }
+    designSkills = $false; observerPm = $false; observeMetricPoints = 10; qaUx = $false; uxSampleDays = 7; uxStaleDays = 30; previewQa = $false; prReview = $false }
 
 # ---- design skills (options.designSkills) ----------------------------------------------------------
 # Pinned copies outside Ve's ~\.claude (guard.mjs keeps sessions out of it: credentials live there). Only
@@ -807,7 +812,7 @@ function Format-BudgetUsd { param([double]$Usd) return $Usd.ToString('0.00', [Gl
 # ---- daily session caps (run-loop.ps1 keeps the counts in <LOOP_HOME>\state\daily-sessions.json) ----------
 # Every approval starts a run, so without a cap a busy day has no upper bound. The counts are per local day
 # and per kind (build | propose | review); a launch is counted when the session is started (never in a dry run).
-$script:DailyCapKinds = @('build', 'propose', 'review', 'intake', 'memory', 'observe', 'pm', 'qa', 'ux')
+$script:DailyCapKinds = @('build', 'propose', 'review', 'intake', 'memory', 'observe', 'pm', 'qa', 'ux', 'prreview')
 
 # Today's counts from the saved state ($null / another day / garbage = all zero).
 function Get-DailyCounts {
@@ -1224,6 +1229,7 @@ $script:ChangeFailures = [ordered]@{
     'deploy-failed' = 'deploy or live verification failed and was rolled back'
     'session-ended' = 'the session stopped mid-build with work that needs a look (e.g. merged but not verified)'
     'qa'            = 'QA on the PR preview still failed (a failed criterion or a regression) after the one fix round'
+    'review'        = 'the independent PR review still found blocking problems after the one fix round (pr-review.ps1)'
     'held'          = 'not merged: the approval no longer verified after the preview (Ve held it or withdrew the approval)'
     'other'         = 'other failure'
 }
@@ -1621,13 +1627,14 @@ function Get-DrainDecision {
 # The needs-Ve flag: <LOOP_HOME>\state\needs-ve.json, a file of its own (never part of drain.json, so no later run can
 # overwrite it). run-loop.ps1 writes it the moment a build leaves the deploy state uncertain (DEPLOY STATE UNCERTAIN:
 # merged, but neither deployed-and-verified nor rolled-back-and-verified). While it exists:
-#   - run-loop.ps1 stops before the queue check and before any claude session (LOOP-RESULT: FAILED NEEDS VE, $0): no
-#     build, merge, deploy or proposal, in FULL and PROPOSE_ONLY alike;
-#   - the approval watcher starts the loop's task for nothing (approval, request, refill, drain) and logs why.
+#   - this loop's DEPLOYS are paused (Ve, 2026-12-03; before, every run stopped): run-loop.ps1 runs a FULL run as
+#     PROPOSE_ONLY (no Phase A: nothing built, merged or deployed), while proposals, request planning and reviews go on;
+#   - the approval watcher and the hub queue start no build (approval, release, drain: logged, not consumed), but
+#     request and refill still start the loop. Other loops are never affected.
 # Only the owner removes it: clear-needs-ve.ps1 -Clear -Note "<what was checked>" (moves it to
 # state\needs-ve-cleared-<time>.json). The loop's sessions cannot: the guard confines their writes to the clones and
 # WORK, and clear-needs-ve.ps1 is not one of the session scripts. A flag file that exists but cannot be read or parsed
-# still blocks (fail closed).
+# still pauses deploys (fail closed).
 # ==================================================================================================
 $script:NeedsVeFileName = 'needs-ve.json'
 
@@ -1644,20 +1651,25 @@ function New-NeedsVeRecord {
 # The approval watcher keeps a LITERAL COPY of this function (it runs from an admin-only folder and must not dot-source
 # anything from a user-writable checkout); test-queue-rules.ps1 checks that the two are identical.
 function Get-NeedsVeBlock {
-    param([bool]$Exists = $false, [string]$Text = '', [string]$ReadError = '', [string]$Kind = 'run')
-    $mk = { param([bool]$B, [string]$K, [string]$Why, [string]$Run = '') [pscustomobject]@{ Blocked = $B; Key = $K; Reason = $Why; RunId = $Run } }
+    param([bool]$Exists = $false, [string]$Text = '', [string]$ReadError = '', [string]$Kind = 'run', [string]$Work = 'deploy')
+    $mk = { param([bool]$B, [string]$K, [string]$Why, [string]$Run = '') [pscustomobject]@{ Blocked = $B; Key = $K; Reason = $Why; RunId = $Run; Set = [bool]$Exists } }
     if (-not $Exists) { return (& $mk $false '' 'no needs-Ve flag') }
+    # The flag pauses this loop's DEPLOYS only (Ve, 2026-12-03): work that can merge or deploy ($Work 'deploy', the default:
+    # builds, approvals, releases, the queue drain, a FULL run's Phase A) waits; anything else ($Work 'other': proposals,
+    # request planning, reviews; run-loop.ps1 runs them as PROPOSE_ONLY) goes ahead. Any $Work but 'other' counts as deploy.
+    $deploy = ("$Work" -ne 'other')
+    $verb = 'skipped'; if (-not $deploy) { $verb = 'goes ahead (deploys paused)' }
     $j = $null
     if (-not $ReadError) { try { $j = "$Text".TrimStart([char]0xFEFF) | ConvertFrom-Json } catch { $ReadError = "$($_.Exception.Message)" } }
     if ($null -eq $j -or -not "$($j.runId)") {
         $why = 'the needs-Ve flag exists but cannot be read'; if ($ReadError) { $why += " ($ReadError)" }
-        return (& $mk $true 'needs-ve:unreadable' "$Kind skipped: $why; failing closed until Ve clears it")
+        return (& $mk $deploy 'needs-ve:unreadable' "$Kind ${verb}: $why; deploys stay paused (failing closed) until Ve clears it")
     }
     $iss = @(@($j.issues) | Where-Object { "$_" -match '^\d+$' } | ForEach-Object { "#$_" }) -join ' '
-    $why = "$Kind skipped: NEEDS VE since $($j.setAt): run $($j.runId) left the deploy state uncertain"
+    $why = "$Kind ${verb}: NEEDS VE since $($j.setAt): run $($j.runId) left the deploy state uncertain"
     if ($iss) { $why += " ($iss)" }
     if ("$($j.reason)") { $why += ": $($j.reason)" }
-    return (& $mk $true "needs-ve:$($j.runId)" $why "$($j.runId)")
+    return (& $mk $deploy "needs-ve:$($j.runId)" $why "$($j.runId)")
 }
 
 # Get-NeedsVeBlock over a file (run-loop.ps1, clear-needs-ve.ps1). Never throws.
@@ -1689,9 +1701,9 @@ function Set-NeedsVeFlag {
 # The comment the runner posts on the issue whose deploy is uncertain (loop marker: never read as Ve's words).
 function Format-NeedsVeComment {
     param([int]$Issue, [string]$RunId, [string]$Reason, [string]$ClearCommand, [string]$Marker = '<!-- innovation-loop -->', [string]$Who = 'Ve')
-    return "$Marker`n## Needs $Who`: the loop is stopped`n`nRun ``$RunId`` merged this change but could not verify its deploy: $Reason.`n`n" +
-        "Until $Who clears it, every automatic run of this loop is skipped: the daily run stops before any session, and the approval watcher " +
-        "starts nothing (approvals, requests, refill, queue drain). Check production first (innovation/README.md, ""Needs Ve: an uncertain deploy""), then clear it from a normal PowerShell:`n`n" +
+    return "$Marker`n## Needs $Who`: deploys are paused`n`nRun ``$RunId`` merged this change but could not verify its deploy: $Reason.`n`n" +
+        "Until $Who clears it, this loop's deploys are paused: runs build, merge and deploy nothing (a FULL run runs as PROPOSE_ONLY) and the approval " +
+        "watcher starts no build (approvals, releases, queue drain); proposals and request planning go on, and other loops are not affected. Check production first (innovation/README.md, ""Needs Ve: an uncertain deploy""), then clear it from a normal PowerShell:`n`n" +
         "``````powershell`n$ClearCommand`n```````n"
 }
 

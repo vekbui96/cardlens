@@ -108,7 +108,7 @@ $cwp = Format-RunDataProposalComment -Data $d -RunId 'RW' -Mode 'FULL' -Trigger 
 # the needs-Ve flag set by this run: a loud line at the top of the issue's Run data comment
 $nvl = 'Run RW left the deploy of #4 uncertain (merged as abc1234 but the deploy was not verified). Clear it: clear-needs-ve.ps1 -Clear -Note x'
 $cn = Format-RunDataComment -Data $d -Issue 4 -Part $d.Parts[0] -RunId 'RW' -Mode 'FULL' -Trigger 'x' -NeedsVe $nvl
-Check ($cn.Contains('**NEEDS VE: the loop is stopped.** ' + $nvl) -and $cn.IndexOf('NEEDS VE') -lt $cn.IndexOf('| Outcome')) 'issue comment carries the needs-Ve line above the numbers'
+Check ($cn.Contains('**NEEDS VE: deploys are paused.** ' + $nvl) -and $cn.IndexOf('NEEDS VE') -lt $cn.IndexOf('| Outcome')) 'issue comment carries the needs-Ve line above the numbers'
 Check (-not $cw.Contains('NEEDS VE')) 'no -NeedsVe: no needs-Ve line'
 Check ($cwp.Contains("<sub>$wl</sub>")) 'proposal footer carries the waiting line'
 Check (-not (Format-RunDataProposalComment -Data $d -RunId 'RW' -Mode 'FULL' -Trigger 'x').Contains('waiting on')) 'proposal footer without -Waiting has no waiting line'
@@ -179,6 +179,12 @@ $null = Publish-LoopRunData -Sessions @([pscustomobject]@{ Path = $bPath; Kind =
     -Repo 'o/r' -GhExe 'gh-not-called' -RunId 'SV' -Mode 'FULL' -OutDir $tmp -NoPost -Approvals @{ 12 = 'via-spec #108' }
 $jv = [IO.File]::ReadAllText((Join-Path $tmp 'run-SV.rundata.json')) | ConvertFrom-Json
 Check (@($jv.approvals).Count -eq 1 -and $jv.approvals[0].issue -eq 12 -and $jv.approvals[0].approval -eq 'via-spec #108') 'run-data json: approval via-spec #N recorded'
+Check (@($jv.contextPacks).Count -eq 0) 'run-data json: no context packs passed -> contextPacks empty'
+$null = Publish-LoopRunData -Sessions @([pscustomobject]@{ Path = $bPath; Kind = 'build'; Issue = 12; Model = 'claude-test-1' }) -Status 'OK' `
+    -Repo 'o/r' -GhExe 'gh-not-called' -RunId 'CP' -Mode 'FULL' -OutDir $tmp -NoPost `
+    -ContextPacks @{ 12 = [ordered]@{ used = $true; job = 'job_00000000000000c1'; why = 'pack job_00000000000000c1'; copy = 'x.pack.md'; builtAt = '2026-12-03T12:00:00' }; 13 = [ordered]@{ used = $false; job = ''; why = 'no pack for o/r#13'; copy = ''; builtAt = '' } }
+$jc = [IO.File]::ReadAllText((Join-Path $tmp 'run-CP.rundata.json')) | ConvertFrom-Json
+Check (@($jc.contextPacks).Count -eq 2 -and $jc.contextPacks[0].issue -eq 12 -and $jc.contextPacks[0].used -eq $true -and $jc.contextPacks[0].job -eq 'job_00000000000000c1' -and $jc.contextPacks[1].used -eq $false -and $jc.contextPacks[1].why -match 'no pack') 'run-data json: contextPacks records per build issue whether a hub pack was used'
 Check ([IO.File]::ReadAllText((Join-Path $tmp 'run-SV.rundata-12.md')) -match 'Approval: via-spec #108') 'run-data comment on an auto-approved slice says approval: via-spec #N'
 Check (-not ([IO.File]::ReadAllText((Join-Path $tmp 'run-S.rundata-12.md')) -match 'Approval: via-spec')) 'no approval line for a label-approved build'
 # a killed build session: its cost is unknown, the run's output tokens are n/a, the note says so

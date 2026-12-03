@@ -154,6 +154,24 @@ test.describe("want list", () => {
     await expect(page.getByRole("heading", { name: "Wanted cards" })).toHaveCount(0);
   });
 
+  test("the shopping view's Set filter applies to single wanted cards too", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    const main = page.getByRole("main");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    // Three priced set cards ($378.42) and the $12.50 wanted single.
+    await expect(main).toContainText("$390.92 in all");
+    await expect(main.getByRole("checkbox")).toHaveCount(4);
+
+    await main.getByLabel("Set").selectOption("base1");
+    await expect(main).toContainText("$300.00 in all");
+    await expect(main.getByRole("checkbox")).toHaveCount(1);
+
+    await main.getByRole("button", { name: "Clear filters" }).click();
+    await expect(main).toContainText("$390.92 in all");
+  });
+
   test("a row opens the card", async ({ page }) => {
     await seedWantList(page);
     await openV2(page, "/wantlist");
@@ -188,6 +206,21 @@ test.describe("want list @visual", () => {
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);
     await expect(page).toHaveScreenshot("wantlist-shopping.png", { fullPage: true });
+  });
+
+  test("the shopping view filtered to one set", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    await expect(page.getByTestId("want-headline")).toHaveText(
+      "To finish: 5 cards missing across 3 sets, 3 priced, about $378.42, 2 unpriced",
+    );
+    await page.getByRole("main").getByLabel("Set").selectOption("base1");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await expect(page.getByRole("button", { name: "Copy shopping list" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-shopping-set.png", { fullPage: true });
   });
 
   test("a chased set with no owned cards", async ({ page }) => {
