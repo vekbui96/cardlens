@@ -223,6 +223,24 @@ test.describe("want list @visual", () => {
     await expect(page).toHaveScreenshot("wantlist-shopping-set.png", { fullPage: true });
   });
 
+  test("only wanted cards, nothing collected", async ({ page }) => {
+    await seedWantList(page);
+    // Registered after seedWantList, so an empty collection wins.
+    await page.addInitScript(
+      ([collection, goals, value]) => {
+        localStorage.setItem(collection as string, "[]");
+        localStorage.setItem(goals as string, value as string);
+      },
+      [COLLECTION_KEY, GOALS_KEY, JSON.stringify({ v: 1, sets: [], cards: ["swsh3-20"] })] as const,
+    );
+    await openV2(page, "/wantlist");
+    await expect(page.getByRole("main").locator('a[href="#/card/swsh3-20"]')).toContainText("$12.50");
+    await expect(page.getByTestId("want-singles")).toHaveText("1 wanted card · $12.50");
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-only-wanted.png", { fullPage: true });
+  });
+
   test("a chased set with no owned cards", async ({ page }) => {
     await seedWantList(page);
     await seedChased(page);
@@ -230,6 +248,7 @@ test.describe("want list @visual", () => {
     await expect(page.getByTestId("want-headline")).toHaveText(
       "To finish: 5 cards missing across 3 sets, 3 priced, about $378.42, 2 unpriced",
     );
+    await expect(page.getByTestId("want-singles")).toHaveText("plus 1 wanted card · $12.50");
     await expect(page.getByRole("link", { name: /Champion's Path/ })).toContainText("0 of 2 cards");
     await expect(page.getByRole("main").locator('a[href="#/card/swsh3-20"]')).toContainText("$12.50");
     await page.waitForLoadState("networkidle");
