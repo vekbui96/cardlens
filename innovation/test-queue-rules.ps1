@@ -964,24 +964,32 @@ if ($cleared.Count -eq 1) { $cr = [IO.File]::ReadAllText($cleared[0].FullName) |
 Check ((Test-Path -LiteralPath (Join-Path $tmp 'logs\needs-ve.log')) -and ([IO.File]::ReadAllText((Join-Path $tmp 'logs\needs-ve.log')) -match 'cleared needs-ve:20261123-183500')) 'the clear is logged in logs\needs-ve.log'
 Check (-not (Get-NeedsVeState -Path $homeNv).Blocked) 'after the clear nothing is blocked'
 
-# run-loop.ps1 itself refuses while the flag is set: no session, no queue, no drain.json, lock released (FULL and PROPOSE_ONLY)
+# run-loop.ps1 while the flag is set (Ve, 2026-12-03: it pauses this loop's deploys only): a FULL run is downgraded to
+# PROPOSE_ONLY, a PROPOSE_ONLY run carries on; neither stops with FAILED NEEDS VE, drain.json is not written, the lock
+# is released and the flag stays (only Ve clears it). The fake claude path makes the run fail at the preflight, after
+# the needs-Ve decision.
 foreach ($ra in @(@(), @('-ProposeOnly'))) {
     [void](Set-NeedsVeFlag -Path $homeNv -Record $nvr)
     Get-ChildItem -LiteralPath (Join-Path $tmp 'logs') -Filter 'run-*' -ErrorAction SilentlyContinue | Remove-Item -Force
     $o = & "$PSHOME\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'run-loop.ps1') @ra -ClaudeExe 'C:\nonexistent\claude.exe' 2>&1 | ForEach-Object { "$_" }
-    $code = $LASTEXITCODE
-    $sumF = @(Get-ChildItem -LiteralPath (Join-Path $tmp 'logs') -Filter 'run-*.summary.txt' -ErrorAction SilentlyContinue)
-    $rdF = @(Get-ChildItem -LiteralPath (Join-Path $tmp 'logs') -Filter 'run-*.rundata.json' -ErrorAction SilentlyContinue)
-    $sumT = ''; if ($sumF.Count -eq 1) { $sumT = [IO.File]::ReadAllText($sumF[0].FullName) }
-    $rdJ = $null; if ($rdF.Count -eq 1) { $rdJ = [IO.File]::ReadAllText($rdF[0].FullName) | ConvertFrom-Json }
+    $logF = @(Get-ChildItem -LiteralPath (Join-Path $tmp 'logs') -Filter 'run-*.log' -ErrorAction SilentlyContinue)
+    $logT = ''; if ($logF.Count -eq 1) { $logT = [IO.File]::ReadAllText($logF[0].FullName) }
     $what = "run-loop $($ra -join ' ')".Trim()
-    Check ($code -eq 1 -and $sumT -match 'LOOP-RESULT: FAILED NEEDS VE' -and $sumT -match 'clear-needs-ve\.ps1') "$what with the flag set: exit 1, LOOP-RESULT FAILED NEEDS VE with the clear command (exit $code)"
-    Check ($rdJ -and -not $rdJ.claudeStarted -and $rdJ.needsVe.set -and $rdJ.totals.Cost -eq 0) "${what}: run data says no claude session, `$0, needsVe set"
+    if ($ra.Count -eq 0) { Check ($logT -match 'needs-ve: deploys paused, running as PROPOSE_ONLY' -and $logT -match 'NEEDS VE since') "${what} with the flag set: downgraded to PROPOSE_ONLY, says why" }
+    else { Check ($logT -match 'needs-ve: deploys paused .*a PROPOSE_ONLY run deploys nothing') "${what} with the flag set: carries on (deploys nothing anyway)" }
+    Check ($logT -notmatch 'FAILED NEEDS VE' -and $logT -match 'missing C:\\nonexistent\\claude\.exe') "${what}: does not stop on the flag; it reaches the preflight"
     Check (-not (Test-Path -LiteralPath (Join-Path $tmp 'state\drain.json'))) "${what}: drain.json is not written"
     Check (-not (Test-Path -LiteralPath (Join-Path $tmp 'lock\run.lock'))) "${what}: the lock is released"
     Check (Test-Path -LiteralPath $homeNv) "${what}: the flag is still set afterwards (only Ve clears it)"
     Remove-Item -LiteralPath $homeNv -Force
 }
+# the flag pauses deploy work only: $Work 'other' (proposals, request planning) is never blocked, even fail closed
+$b = Get-NeedsVeBlock -Exists $true -Text $nvt -Kind 'refill' -Work 'other'
+Check (-not $b.Blocked -and $b.Set -and $b.Key -eq 'needs-ve:20261123-183500' -and $b.Reason -like 'refill goes ahead (deploys paused): NEEDS VE*#39*') "Work other: not blocked, says deploys are paused ($($b.Reason))"
+Check (-not (Get-NeedsVeBlock -Exists $true -Text 'garbage {' -Work 'other').Blocked) 'Work other with an unreadable flag: not blocked'
+Check ((Get-NeedsVeBlock -Exists $true -Text 'garbage {' -Work 'deploy').Blocked) 'Work deploy with an unreadable flag: blocked (fail closed)'
+Check ((Get-NeedsVeBlock -Exists $true -Text $nvt -Work 'anything-else').Blocked) 'any Work but other counts as deploy (blocked)'
+Check (-not (Get-NeedsVeBlock -Exists $false -Work 'deploy').Set) 'no flag: Set is false'
 
 # the approval watcher keeps a literal copy of Get-NeedsVeBlock and reads this loop's flag file
 if (Test-Path -LiteralPath $watchRef) {
