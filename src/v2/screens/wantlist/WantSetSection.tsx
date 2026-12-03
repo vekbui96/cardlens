@@ -68,10 +68,12 @@ export function WantSetSection({
       ...found,
       cards: found.cards.map((c) => {
         const card = cardsByNumber.get(unpadded(c.collectorNumber));
-        return card ? { ...c, ...(card.rarity ? { rarity: card.rarity } : {}), name: card.name } : c;
+        return card
+          ? { ...c, ...(card.rarity ? { rarity: card.rarity } : {}), name: card.name, cardId: card.id }
+          : { ...c, cardId: `${setId}-${unpadded(c.collectorNumber)}` };
       }),
     };
-  }, [ownedNumbers, view.printings, cardsByNumber]);
+  }, [setId, ownedNumbers, view.printings, cardsByNumber]);
   const kind: SectionKind =
     view.isLoading || printingsPending
       ? "loading"

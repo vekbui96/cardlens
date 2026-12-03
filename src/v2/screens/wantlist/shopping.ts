@@ -1,0 +1,93 @@
+import { formatUsd } from "../../../utils/format.ts";
+import { missingLine } from "../../../web/sets/missingListText.ts";
+
+/** One card on the shopping list. */
+export interface ShoppingEntry {
+  cardId: string;
+  name: string;
+  setName: string;
+  collectorNumber: string;
+  finish: string;
+  /** USD market price, or null when none is known (never guessed). */
+  price: number | null;
+}
+
+export interface ShoppingList {
+  /** Most expensive first. */
+  priced: ShoppingEntry[];
+  unpriced: ShoppingEntry[];
+  /** Sum of the priced cards, rounded to cents. */
+  total: number;
+}
+
+const cents = (n: number): number => Math.round(n * 100) / 100;
+const sum = (entries: readonly ShoppingEntry[]): number =>
+  cents(entries.reduce((n, e) => n + (e.price ?? 0), 0));
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+const hasPrice = (e: ShoppingEntry): boolean =>
+  typeof e.price === "number" && Number.isFinite(e.price) && e.price > 0;
+
+/** A card listed twice (missing from a set and wanted on its own) counts once; the first wins. */
+export function buildShopping(entries: readonly ShoppingEntry[]): ShoppingList {
+  const seen = new Map<string, ShoppingEntry>();
+  for (const entry of entries) if (!seen.has(entry.cardId)) seen.set(entry.cardId, entry);
+  const all = [...seen.values()];
+  const priced = all.filter(hasPrice).sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
+  return { priced, unpriced: all.filter((e) => !hasPrice(e)), total: sum(priced) };
+}
+
+/** What the ticked cards add up to. Unpriced cards cannot be ticked and never count. */
+export function pickedTotal(
+  list: ShoppingList,
+  picked: ReadonlySet<string>,
+): { count: number; total: number } {
+  const chosen = list.priced.filter((e) => picked.has(e.cardId));
+  return { count: chosen.length, total: sum(chosen) };
+}
+
+/** A typed USD amount ("150", "$1,000.50"), or null when it is not one. */
+export function parseBudget(typed: string): number | null {
+  const text = typed
+    .trim()
+    .replace(/^\$/, "")
+    .replace(/,(?=\d{3}(\D|$))/g, "");
+  return /^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(text) ? Number(text) : null;
+}
+
+/** "$20.00 left of $100.00", or how far over. */
+export function budgetLine(budget: number, spent: number): string {
+  const left = cents(budget - spent);
+  return left < 0
+    ? `${formatUsd(-left)} over the ${formatUsd(budget)} budget`
+    : `${formatUsd(left)} left of ${formatUsd(budget)}`;
+}
+
+const line = (e: ShoppingEntry): string =>
+  `${missingLine(e.name, e.collectorNumber, e.finish, e.price)} · ${e.setName}`;
+
+/** The shopping list as plain text, for a card show. `notLoaded` keeps a partial list from passing as full. */
+export function shoppingText(
+  list: ShoppingList,
+  picked: ReadonlySet<string>,
+  budget: number | null,
+  notLoaded: readonly string[] = [],
+): string {
+  const blocks: string[] = ["Shopping list"];
+  if (list.priced.length > 0) blocks.push(list.priced.map(line).join("\n"));
+  if (list.unpriced.length > 0) {
+    blocks.push(
+      [`Unpriced (${list.unpriced.length}), not in the total:`, ...list.unpriced.map(line)].join("\n"),
+    );
+  }
+  const summary = [
+    `Total: ${formatUsd(list.total)} for ${plural(list.priced.length, "priced card", "priced cards")}`,
+  ];
+  const chosen = pickedTotal(list, picked);
+  if (chosen.count > 0) {
+    summary.push(`Picked: ${plural(chosen.count, "card", "cards")}, ${formatUsd(chosen.total)}`);
+  }
+  if (budget !== null) summary.push(`Budget: ${budgetLine(budget, chosen.total)}`);
+  blocks.push(summary.join("\n"));
+  if (notLoaded.length > 0) blocks.push(`Not included: ${notLoaded.join(", ")} could not be loaded`);
+  return blocks.join("\n\n");
+}

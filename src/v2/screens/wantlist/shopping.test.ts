@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import {
+  budgetLine,
+  buildShopping,
+  parseBudget,
+  pickedTotal,
+  shoppingText,
+  type ShoppingEntry,
+} from "./shopping.ts";
+
+const entry = (cardId: string, price: number | null, name = cardId): ShoppingEntry => ({
+  cardId,
+  name,
+  setName: "Set",
+  collectorNumber: "1",
+  finish: "normal",
+  price,
+});
+
+const list = buildShopping([
+  entry("a", 1.1),
+  entry("b", null),
+  entry("c", 20),
+  entry("a", 99),
+  entry("d", 2.2),
+]);
+
+describe("shopping list", () => {
+  it("sorts by price high to low, counts a repeated card once and keeps unpriced apart", () => {
+    expect(list.priced.map((e) => e.cardId)).toEqual(["c", "d", "a"]);
+    expect(list.unpriced.map((e) => e.cardId)).toEqual(["b"]);
+    expect(list.total).toBe(23.3);
+  });
+
+  it("adds up only ticked, priced cards", () => {
+    expect(pickedTotal(list, new Set(["a", "d", "b"]))).toEqual({ count: 2, total: 3.3 });
+  });
+
+  it("says what is left of a budget, or how far over", () => {
+    expect(budgetLine(30, 20)).toBe("$10.00 left of $30.00");
+    expect(budgetLine(15, 20)).toBe("$5.00 over the $15.00 budget");
+  });
+
+  it("reads a typed dollar amount and refuses anything else", () => {
+    expect(parseBudget(" $1,000.50 ")).toBe(1000.5);
+    expect(parseBudget("150")).toBe(150);
+    for (const bad of ["", "abc", "-5", "1,5", "1.234"]) expect(parseBudget(bad)).toBeNull();
+  });
+
+  it("copies prices, the total, the unpriced count, the picks and the budget", () => {
+    expect(shoppingText(list, new Set(["c"]), 25, ["1 set"])).toBe(
+      [
+        "Shopping list",
+        "",
+        "c #1 - $20.00 · Set",
+        "d #1 - $2.20 · Set",
+        "a #1 - $1.10 · Set",
+        "",
+        "Unpriced (1), not in the total:",
+        "b #1 - unpriced · Set",
+        "",
+        "Total: $23.30 for 3 priced cards",
+        "Picked: 1 card, $20.00",
+        "Budget: $5.00 left of $25.00",
+        "",
+        "Not included: 1 set could not be loaded",
+      ].join("\n"),
+    );
+  });
+});
