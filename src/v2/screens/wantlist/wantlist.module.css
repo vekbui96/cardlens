@@ -118,6 +118,13 @@
   flex: 1;
 }
 
+/* The finish decides the price and comes last, so a shopping row wraps. */
+.pick .detail {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
 .pick:focus-visible,
 .pick:focus-within {
   outline: var(--v2-focus-ring);

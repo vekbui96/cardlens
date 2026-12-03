@@ -172,6 +172,21 @@ test.describe("want list", () => {
     await expect(main).toContainText("$390.92 in all");
   });
 
+  test("a shopping row shows its whole finish at 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    const main = page.getByRole("main");
+    await expect(main.getByRole("checkbox")).toHaveCount(4);
+
+    const detail = main.getByText(/^Obsidian Flames · #223 · /);
+    await expect(detail).toContainText("Holofoil");
+    // Cut off with an ellipsis means the text is wider than its box.
+    expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
+
   test("a row opens the card", async ({ page }) => {
     await seedWantList(page);
     await openV2(page, "/wantlist");
