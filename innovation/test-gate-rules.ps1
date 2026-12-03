@@ -36,6 +36,13 @@ Check ((Ci @((Job $verify), (Job 'v2 Visual Regression')) 3).State -eq 'pending'
 $v = Ci @((Job $verify), (Job 'v2 Visual Regression')) 11
 Check ($v.State -eq 'refuse' -and ($v.Refuse -join ' ') -match 'Playwright E2E never appeared') 'e2e missing at 11 min -> refuse'
 Check ((Ci @() 11).State -eq 'refuse') 'no checks at all after 11 min -> refuse'
+# sharded E2E: the combined job appears only after every shard ends, so an open shard keeps it pending past the grace
+$sh = @((Job $verify), (Job 'v2 Visual Regression'), (Job 'Playwright E2E shard 1/3'), (Job 'Playwright E2E shard 2/3'), (Job 'Playwright E2E shard 3/3' 'in_progress' ''))
+Check ((Ci $sh 14).State -eq 'pending') 'e2e combined missing but shard 3/3 running at 14 min -> pending'
+Check ((Ci @((Job $verify), (Job 'v2 Visual Regression'), (Job 'Playwright E2E shard 1/3' 'queued' '')) 20).State -eq 'pending') 'shard queued -> pending'
+$v = Ci @((Job $verify), (Job 'v2 Visual Regression'), (Job 'Playwright E2E shard 1/3'), (Job 'Playwright E2E shard 2/3'), (Job 'Playwright E2E shard 3/3')) 11
+Check ($v.State -eq 'refuse' -and ($v.Refuse -join ' ') -match 'Playwright E2E never appeared') 'all shards done, combined never appeared at 11 min -> refuse'
+Check ((Ci @((Job $verify), (Job 'v2 Visual Regression'), (Job 'Playwright E2E shard 1/3' 'completed' 'failure'), (Job 'Playwright E2E' 'completed' 'failure'))).State -eq 'failed') 'shard failed + combined failed -> failed'
 Check ((Ci @() 0).State -eq 'pending') 'no checks yet -> pending'
 # a failure and a refusal together: refuse wins (never merge, never "fix" a skipped job by retrying)
 Check ((Ci @((Job $verify 'completed' 'failure'), (Job 'Playwright E2E' 'completed' 'skipped'), (Job 'v2 Visual Regression'))).State -eq 'refuse') 'failure + skipped -> refuse'

@@ -54,7 +54,14 @@ function Get-CiVerdict {
     $pending = $false; $missing = @()
     foreach ($req in $Required) {
         $job = @($CheckRuns | Where-Object { $_ -and "$($_.name)" -match $req.Pattern } | Sort-Object { "$($_.started_at)" } -Descending | Select-Object -First 1)
-        if ($job.Count -eq 0) { $missing += $req.Name; [void]$lines.Add("$($req.Name)=missing"); continue }
+        if ($job.Count -eq 0) {
+            # A combined job (e.g. "Playwright E2E") only appears once its "<name> shard i/n" jobs end, so while any
+            # shard is still queued or running the combined job is pending, not missing (no grace clock).
+            $shardRx = '^' + [regex]::Escape($req.Name) + ' shard \d+/\d+$'
+            $openShards = @($CheckRuns | Where-Object { $_ -and "$($_.name)" -match $shardRx -and "$($_.status)" -ne 'completed' })
+            if ($openShards.Count -gt 0) { $pending = $true; [void]$lines.Add("$($req.Name)=waiting on $($openShards.Count) shard(s)"); continue }
+            $missing += $req.Name; [void]$lines.Add("$($req.Name)=missing"); continue
+        }
         $j = $job[0]
         [void]$lines.Add("$($j.name)=$($j.status)/$($j.conclusion)")
         if ("$($j.status)" -ne 'completed') { $pending = $true; continue }
