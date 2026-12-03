@@ -12,11 +12,13 @@ import {
   type ShoppingEntry,
   type ShoppingList,
 } from "./shopping.ts";
+import { holdShoppingMemory, readShoppingMemory } from "./shoppingMemory.ts";
 import styles from "./wantlist.module.css";
 
 /**
  * The Want list as something to shop from: most expensive first, tick what you
- * are buying, watch it against a budget. Budget and ticks are not stored.
+ * are buying, watch it against a budget. Budget and ticks are not stored; they
+ * are held in memory until the page is reloaded.
  */
 export function ShoppingView({
   list,
@@ -28,8 +30,10 @@ export function ShoppingView({
   notLoaded: readonly string[];
   ready: boolean;
 }) {
-  const [typed, setTyped] = useState("");
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const [typed, setTyped] = useState(() => readShoppingMemory().typed);
+  const [picked, setPicked] = useState(() => readShoppingMemory().picked);
+  useEffect(() => holdShoppingMemory({ typed, picked }), [typed, picked]);
+  const [restored] = useState(() => typed !== "" || picked.size > 0);
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
   const [text, setText] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -70,7 +74,7 @@ export function ShoppingView({
         />
       </label>
       {/* data-singles-filter: the list passed in has its single wanted cards filtered too. */}
-      <div role="status" data-singles-filter="set-rarity">
+      <div role="status" data-singles-filter="set-rarity" data-restored={restored || undefined}>
         <p className={styles.headline} data-testid="shopping-total">
           Picked: {chosen.count} {chosen.count === 1 ? "card" : "cards"}, {amount(chosen.total)}
         </p>
