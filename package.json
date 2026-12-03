@@ -12,6 +12,7 @@
     "dev:all": "concurrently -k -n web,api -c cyan,magenta \"vite\" \"npm run server\"",
     "server": "tsx watch server/index.ts",
     "server:start": "tsx server/index.ts",
+    "store": "tsx server/tools/store-cli.ts",
     "build": "tsc -b && vite build",
     "postbuild": "node scripts/check-v2-split.mjs",
     "preview": "vite preview",

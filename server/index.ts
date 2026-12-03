@@ -20,6 +20,7 @@ import { callRecogniser, recogniserHealth, MAX_IMAGE_BYTES as MAX_RECOGNITION_BY
 import { MetricsStore, metricsRouter } from "./metricsStore.ts";
 import { MaultClient } from "./mault.ts";
 import { ValueHistoryJob, ValueHistoryStore, valueHistoryRouter } from "./valueHistory.ts";
+import { defaultDbPath, defaultStoreFactory, storeBackend } from "./stores.ts";
 import { CardIndexLookup } from "./cardIndexLookup.ts";
 import { bearerToken, corsPolicy, listenHost, originAllowed, tokenMatches, TRUST_PROXY } from "./security.ts";
 
@@ -84,6 +85,24 @@ const METRICS_FILE = process.env.METRICS_FILE ?? join(dirname(COLLECTION_FILE), 
 const VALUE_HISTORY_FILE =
   process.env.VALUE_HISTORY_FILE ?? join(dirname(COLLECTION_FILE), "value-history.json");
 /**
+ * `CARDLENS_STORE=json|sqlite` (server/stores.ts), default json. The irreplaceable stores
+ * (collection, binders, shares, metrics, value history) live in these JSON files, or in one
+ * SQLite file (`CARDLENS_DB`, default cardlens.db beside the collection) once the cutover
+ * script has imported and verified them. Caches and binder images are files either way.
+ */
+const defaultStore = defaultStoreFactory(
+  {
+    collection: COLLECTION_FILE,
+    binders: BINDERS_FILE,
+    shares: SHARES_FILE,
+    metrics: METRICS_FILE,
+    valueHistory: VALUE_HISTORY_FILE,
+    db: defaultDbPath(COLLECTION_FILE),
+  },
+  storeBackend(),
+);
+
+/**
  * The device's own set-list request, byte for byte, so the job reads the same
  * day-long disk cache instead of adding an upstream call. Mirrors
  * PokemonTcgIoProvider.listSets.
@@ -132,15 +151,15 @@ function securityHeaders(_req: Request, res: Response, next: NextFunction): void
 
 export function createApp(
   store: SessionStore = new SessionStore(SESSION_TTL_MS),
-  collection: CollectionStore = new CollectionStore(COLLECTION_FILE),
+  collection: CollectionStore = defaultStore("collection"),
   printingsStore: PrintingsStore = new PrintingsStore(PRINTINGS_DIR),
   sealedStore: SealedStore = new SealedStore(SEALED_DIR),
-  shares: ShareStore = new ShareStore(SHARES_FILE),
-  binders: BinderStore = new BinderStore(BINDERS_FILE),
+  shares: ShareStore = defaultStore("shares"),
+  binders: BinderStore = defaultStore("binders"),
   binderImages: BinderImageStore = new BinderImageStore(BINDER_IMAGES_DIR),
-  metrics: MetricsStore = new MetricsStore(METRICS_FILE),
+  metrics: MetricsStore = defaultStore("metrics"),
   mault: MaultClient = new MaultClient(new CardIndexLookup()),
-  valueHistory: ValueHistoryStore = new ValueHistoryStore(VALUE_HISTORY_FILE),
+  valueHistory: ValueHistoryStore = defaultStore("valueHistory"),
 ) {
   const app = express();
   // Loopback only (security.ts TRUST_PROXY): Funnel's X-Forwarded-For is

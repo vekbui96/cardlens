@@ -1,6 +1,14 @@
-import { logUnavailable, readArrayStore, StoreUnavailableError, writeFileAtomic } from "./storeFile.ts";
+import { logUnavailable, StoreUnavailableError } from "./storeFile.ts";
+import {
+  jsonFileStorage,
+  parseRows,
+  type JsonCodec,
+  type StoreStorage,
+  type TableCodec,
+} from "./storeStorage.ts";
 import {
   binderStamp,
+  isLiveBinder,
   mergeBinders,
   pruneBinderTombstones,
   referencedImageIds,
@@ -11,8 +19,9 @@ import type { Binder } from "../src/models/binderLayout.ts";
  * Server-side binder store: the sync hub for hand-laid-out binders.
  *
  * Same shape and the same durability story as CollectionStore — a small JSON
- * file written temp → fsync → rename — and the same rule about the merge: it is
- * imported from the client's storage/binders.ts, never reimplemented here.
+ * file written temp → fsync → rename, or a SQLite table (server/stores.ts) —
+ * and the same rule about the merge: it is imported from the client's
+ * storage/binders.ts, never reimplemented here.
  *
  * The VALIDATION is imported for the same reason and now lives in
  * src/models/binderParse.ts, because the trade-share screen has to decide what
@@ -28,10 +37,37 @@ import type { Binder } from "../src/models/binderLayout.ts";
 import { parseBinder } from "../src/models/binderParse.ts";
 
 export { MAX_BINDERS_PER_REQUEST, parseBinder, parseSlot } from "../src/models/binderParse.ts";
+/** binders.json, exactly as it has always been read and written. */
+export const bindersJson: JsonCodec<Binder[]> = {
+  parse: (raw) => parseRows(raw, parseBinder),
+  serialize: (binders) => JSON.stringify(binders),
+};
+
+/** The `binders` table: one row per binder id, the binder itself as `doc`. */
+export const bindersTable: TableCodec<Binder[]> = {
+  table: "binders",
+  columns: ["updated_at", "deleted_at", "stamp", "live"],
+  rows: (binders) =>
+    binders.map((b) => ({
+      key: b.id,
+      doc: b,
+      columns: {
+        updated_at: b.updatedAt,
+        deleted_at: b.deletedAt ?? null,
+        stamp: binderStamp(b),
+        live: isLiveBinder(b) ? 1 : 0,
+      },
+    })),
+  fromDocs: (docs) => parseRows(docs, parseBinder),
+};
+
 export class BinderStore {
   private binders: Binder[] = [];
+  private readonly storage: StoreStorage<Binder[]>;
 
-  constructor(private readonly filePath: string) {
+  /** A file path (the JSON store) or a storage (server/stores.ts). */
+  constructor(source: string | StoreStorage<Binder[]>) {
+    this.storage = typeof source === "string" ? jsonFileStorage(source, bindersJson) : source;
     this.load();
   }
 
@@ -47,39 +83,50 @@ export class BinderStore {
   private unavailable: string | null = null;
 
   private load(): void {
-    const read = readArrayStore(this.filePath, parseBinder);
-    if (read.kind === "ok") this.binders = read.rows;
+    this.binders = [];
+    this.unavailable = null;
+    const read = this.storage.load();
+    if (read.kind === "ok") this.binders = read.value;
     if (read.kind === "corrupt") {
       this.unavailable = read.reason;
-      logUnavailable("binders", this.filePath, read.reason);
+      logUnavailable("binders", this.storage.label, read.reason);
     }
   }
 
-  /** Temp → fsync → rename (storeFile.ts). Never while unavailable. */
+  /** Another process committed (SQLite only): read again before answering. */
+  private fresh(): void {
+    if (this.storage.changed()) this.load();
+  }
+
+  /** Temp → fsync → rename, or one SQLite transaction. Never while unavailable. */
   private persist(): void {
     if (this.unavailable) throw new StoreUnavailableError("binders", this.unavailable);
-    writeFileAtomic(this.filePath, JSON.stringify(this.binders));
+    this.storage.save(this.binders);
   }
 
   all(): Binder[] {
+    this.fresh();
     return this.binders;
   }
 
   /** Binders written after `ts` — tombstones included, or deletions never travel. */
   since(ts: number): Binder[] {
+    this.fresh();
     return this.binders.filter((b) => binderStamp(b) > ts);
   }
 
   /** Merge incoming binders, persist, and return the full converged set. */
-  merge(incoming: Binder[]): Binder[] {
+  merge(incoming: Binder[], now = Date.now()): Binder[] {
+    this.fresh();
     if (this.unavailable) throw new StoreUnavailableError("binders", this.unavailable);
-    this.binders = pruneBinderTombstones(mergeBinders(this.binders, incoming));
+    this.binders = pruneBinderTombstones(mergeBinders(this.binders, incoming), now);
     this.persist();
     return this.binders;
   }
 
   /** Image ids some live binder still points at. */
   referencedImages(): Set<string> {
+    this.fresh();
     return referencedImageIds(this.binders);
   }
 }

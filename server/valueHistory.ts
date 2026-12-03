@@ -1,15 +1,11 @@
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  writeSync,
-} from "node:fs";
-import { dirname } from "node:path";
 import { Router, type RequestHandler } from "express";
+import {
+  jsonFileStorage,
+  type JsonCodec,
+  type StorageLoad,
+  type StoreStorage,
+  type TableCodec,
+} from "./storeStorage.ts";
 import type { Printing } from "../src/integrations/tcgdex/client.ts";
 import { buildPrintingIndex } from "../src/models/printingIndex.ts";
 import { collectorNumberFromCardId, marketPrice } from "../src/models/marketPrice.ts";
@@ -137,67 +133,88 @@ export function upsertRow(rows: ValueRow[], row: ValueRow): { rows: ValueRow[]; 
   return { rows: next.length > MAX_ROWS ? next.slice(next.length - MAX_ROWS) : next, changed: true };
 }
 
+function historyLoad(raw: unknown): StorageLoad<ValueRow[]> {
+  const parsed = parseValueHistory(raw);
+  if (!parsed.ok) return { kind: "corrupt", reason: parsed.reason };
+  if (parsed.dropped > 0) console.warn(`[cardlens] value history: ignored ${parsed.dropped} bad row(s)`);
+  return { kind: "ok", value: parsed.file.rows };
+}
+
+/** value-history.json, exactly as it has always been read and written. */
+export const valueHistoryJson: JsonCodec<ValueRow[]> = {
+  parse: historyLoad,
+  serialize: (rows) => JSON.stringify({ version: VALUE_HISTORY_VERSION, rows } satisfies ValueHistoryFile),
+};
+
+/** The `value_history` table: one row per day, the row itself as `doc`. */
+export const valueHistoryTable: TableCodec<ValueRow[]> = {
+  table: "value_history",
+  columns: [],
+  rows: (rows) => rows.map((r) => ({ key: r.day, doc: r, columns: {} })),
+  fromDocs: (docs) => historyLoad({ version: VALUE_HISTORY_VERSION, rows: docs }),
+};
+
 export class ValueHistoryStore {
   private rows: ValueRow[] = [];
   /** Set when the file on disk could not be understood. Nothing is written then. */
-  readonly readOnlyReason: string | null = null;
+  private readOnly: string | null = null;
+  private readonly storage: StoreStorage<ValueRow[]>;
 
-  constructor(private readonly filePath: string) {
-    if (!existsSync(filePath)) return;
-    let parsed: ParsedHistory;
-    try {
-      parsed = parseValueHistory(JSON.parse(readFileSync(filePath, "utf8")));
-    } catch (err) {
-      parsed = { ok: false, reason: `unreadable (${String(err)})` };
-    }
-    if (parsed.ok) {
-      this.rows = parsed.file.rows;
-      if (parsed.dropped > 0) console.warn(`[cardlens] value history: ignored ${parsed.dropped} bad row(s)`);
-    } else {
-      this.readOnlyReason = parsed.reason;
+  /** A file path (the JSON store) or a storage (server/stores.ts). */
+  constructor(source: string | StoreStorage<ValueRow[]>) {
+    this.storage = typeof source === "string" ? jsonFileStorage(source, valueHistoryJson) : source;
+    this.load();
+  }
+
+  get readOnlyReason(): string | null {
+    this.fresh();
+    return this.readOnly;
+  }
+
+  private load(): void {
+    this.rows = [];
+    this.readOnly = null;
+    const read = this.storage.load();
+    if (read.kind === "ok") this.rows = read.value;
+    if (read.kind === "corrupt") {
+      this.readOnly = read.reason;
       console.warn(
-        `[cardlens] value history at ${filePath} is ${parsed.reason}; leaving it untouched and recording nothing`,
+        `[cardlens] value history at ${this.storage.label} is ${read.reason}; leaving it untouched and recording nothing`,
       );
     }
   }
 
+  /** Another process committed (SQLite only): read again before answering. */
+  private fresh(): void {
+    if (this.storage.changed()) this.load();
+  }
+
   all(): ValueRow[] {
+    this.fresh();
     return this.rows;
   }
 
   has(day: string): ValueRow | undefined {
+    this.fresh();
     return this.rows.find((r) => r.day === day);
   }
 
   /** Record a row. Returns whether the file changed. Never throws. */
   record(row: ValueRow): boolean {
-    if (this.readOnlyReason) return false;
+    this.fresh();
+    if (this.readOnly) return false;
     const valid = parseValueRow(row);
     if (!valid) return false;
     const { rows, changed } = upsertRow(this.rows, valid);
     if (!changed) return false;
     try {
-      this.persist({ version: VALUE_HISTORY_VERSION, rows });
+      this.storage.save(rows);
       this.rows = rows;
       return true;
     } catch (err) {
       console.warn(`[cardlens] value history write failed:`, err);
       return false;
     }
-  }
-
-  private persist(file: ValueHistoryFile): void {
-    const dir = dirname(this.filePath);
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    const tmp = `${this.filePath}.tmp`;
-    const fd = openSync(tmp, "w");
-    try {
-      writeSync(fd, JSON.stringify(file));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, this.filePath);
   }
 }
 

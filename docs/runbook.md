@@ -89,6 +89,22 @@ Devices re-push only rows stamped after their watermark, so rows written
 between the backup and the corruption come back only from a device that still
 has them unsynced.
 
+### 3c. Health fails with "cut over to SQLite", or the log says `stores: sqlite`?
+
+The irreplaceable stores can live in JSON files (default) or in
+`D:\services\data\cardlens.db` (`CARDLENS_STORE=sqlite` in the service env). Design and
+cutover: `D:\projects\plans\2026-12-02-server-architecture\phase3\cardlens-sqlite.md`.
+
+- **json with a `cardlens.db` beside the data**: collection, binders and shares refuse
+  (503) on purpose. Once cut over, the JSON files are a stale snapshot. Do not delete the
+  database. Go back to JSON only with `cardlens-sqlite-cutover.ps1 -Rollback` (elevated),
+  which exports SQLite over the JSON first.
+- **sqlite and `unusable database` / `missing database file` in the err log**: the server
+  refuses rather than starting empty. Restore the newest `D:\services\backups\cardlens-*.db`
+  snapshot (check it with `npm run store -- export --db <copy> --out <tmp>`), or roll back.
+- `npm run store -- verify --data <dir>` compares the JSON files and the database record by
+  record and exits 1 on any difference.
+
 ### 4. Is it just this laptop?
 
 NordVPN breaks Tailscale, so `ts.net` names resolve to an unreachable tailnet

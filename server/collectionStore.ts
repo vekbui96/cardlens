@@ -1,9 +1,19 @@
-import { logUnavailable, readArrayStore, StoreUnavailableError, writeFileAtomic } from "./storeFile.ts";
+import { logUnavailable, StoreUnavailableError } from "./storeFile.ts";
+import {
+  jsonFileStorage,
+  parseRows,
+  type JsonCodec,
+  type StoreStorage,
+  type TableCodec,
+} from "./storeStorage.ts";
 import { canonicalFinish } from "../src/models/finishes.ts";
 import {
+  isLive,
   mergePrintings,
   optionalRowFields,
+  printingKey,
   pruneTombstones,
+  rowGame,
   rowStamp,
   type OwnedPrinting,
 } from "../src/storage/printings.ts";
@@ -11,11 +21,10 @@ import {
 /**
  * Server-side collection store: the sync hub between devices.
  *
- * Deliberately NOT a database. The whole dataset is a few thousand tiny rows
- * read and written wholesale, and the only durability requirement is surviving
- * a power cut mid-write — which write-temp → fsync → rename already gives on
- * NTFS. A native SQLite module would add a Windows build toolchain to a
- * headless box for no benefit at this size.
+ * The durable copy is a JSON file by default (temp → fsync → rename), or a
+ * SQLite table with `CARDLENS_STORE=sqlite` (server/stores.ts; node:sqlite, so
+ * no native module). Either way this class holds the rows and runs the merge;
+ * the storage only writes the result, which is what keeps the two identical.
  *
  * The merge rule is imported from the client's printings.ts rather than
  * reimplemented: two copies of a convergence rule that drift is exactly how a
@@ -74,10 +83,41 @@ export function parseRow(value: unknown): OwnedPrinting | null {
   };
 }
 
+/** collection.json, exactly as it has always been read and written. */
+export const collectionJson: JsonCodec<OwnedPrinting[]> = {
+  parse: (raw) => parseRows(raw, parseRow),
+  serialize: (rows) => JSON.stringify(rows),
+};
+
+/** The `collection` table: one row per OR-Set key, the row itself as `doc`. */
+export const collectionTable: TableCodec<OwnedPrinting[]> = {
+  table: "collection",
+  columns: ["card_id", "set_id", "finish", "game", "at", "deleted_at", "stamp", "live"],
+  rows: (rows) =>
+    rows.map((r) => ({
+      key: printingKey(r.cardId, r.finish, r.game),
+      doc: r,
+      columns: {
+        card_id: r.cardId,
+        set_id: r.setId,
+        finish: r.finish,
+        game: rowGame(r),
+        at: r.at,
+        deleted_at: r.deletedAt ?? null,
+        stamp: rowStamp(r),
+        live: isLive(r) ? 1 : 0,
+      },
+    })),
+  fromDocs: (docs) => parseRows(docs, parseRow),
+};
+
 export class CollectionStore {
   private rows: OwnedPrinting[] = [];
+  private readonly storage: StoreStorage<OwnedPrinting[]>;
 
-  constructor(private readonly filePath: string) {
+  /** A file path (the JSON store) or a storage (server/stores.ts). */
+  constructor(source: string | StoreStorage<OwnedPrinting[]>) {
+    this.storage = typeof source === "string" ? jsonFileStorage(source, collectionJson) : source;
     this.load();
   }
 
@@ -93,21 +133,29 @@ export class CollectionStore {
   private unavailable: string | null = null;
 
   private load(): void {
-    const read = readArrayStore(this.filePath, parseRow);
-    if (read.kind === "ok") this.rows = read.rows;
+    this.rows = [];
+    this.unavailable = null;
+    const read = this.storage.load();
+    if (read.kind === "ok") this.rows = read.value;
     if (read.kind === "corrupt") {
       this.unavailable = read.reason;
-      logUnavailable("collection", this.filePath, read.reason);
+      logUnavailable("collection", this.storage.label, read.reason);
     }
   }
 
-  /** Temp → fsync → rename (storeFile.ts). Never while unavailable. */
+  /** Another process committed (SQLite only): read again before answering. */
+  private fresh(): void {
+    if (this.storage.changed()) this.load();
+  }
+
+  /** Temp → fsync → rename, or one SQLite transaction. Never while unavailable. */
   private persist(): void {
     if (this.unavailableReason) throw new StoreUnavailableError("collection", this.unavailableReason);
-    writeFileAtomic(this.filePath, JSON.stringify(this.rows));
+    this.storage.save(this.rows);
   }
 
   all(): OwnedPrinting[] {
+    this.fresh();
     return this.rows;
   }
 
@@ -117,13 +165,15 @@ export class CollectionStore {
    * every change exactly once.
    */
   since(ts: number): OwnedPrinting[] {
+    this.fresh();
     return this.rows.filter((r) => rowStamp(r) > ts);
   }
 
   /** Merge incoming rows, persist, and return the full converged set. */
-  merge(incoming: OwnedPrinting[]): OwnedPrinting[] {
+  merge(incoming: OwnedPrinting[], now = Date.now()): OwnedPrinting[] {
+    this.fresh();
     if (this.unavailableReason) throw new StoreUnavailableError("collection", this.unavailableReason);
-    this.rows = pruneTombstones(mergePrintings(this.rows, incoming));
+    this.rows = pruneTombstones(mergePrintings(this.rows, incoming), now);
     this.persist();
     return this.rows;
   }

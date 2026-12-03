@@ -1,5 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { logUnavailable, readArrayStore, StoreUnavailableError, writeFileAtomic } from "./storeFile.ts";
+import { logUnavailable, StoreUnavailableError } from "./storeFile.ts";
+import {
+  jsonFileStorage,
+  parseRows,
+  type JsonCodec,
+  type StoreStorage,
+  type TableCodec,
+} from "./storeStorage.ts";
 
 /**
  * Live shares — a set's progress, or a binder offered for trade.
@@ -66,10 +73,42 @@ function isShare(value: unknown): value is Share {
 function withKind(value: Share): Share {
   return value.kind === "binder" || value.kind === "set" ? value : { ...(value as SetShare), kind: "set" };
 }
+/** One untrusted row, legacy kind-less rows tagged "set"; null when not a share. */
+export function parseShare(row: unknown): Share | null {
+  return isShare(row) ? withKind(row) : null;
+}
+
+/** shares.json, exactly as it has always been read and written (pretty-printed). */
+export const sharesJson: JsonCodec<Share[]> = {
+  parse: (raw) => parseRows(raw, parseShare),
+  serialize: (shares) => JSON.stringify(shares, null, 2),
+};
+
+/** The `shares` table: one row per share id, the share itself as `doc`. */
+export const sharesTable: TableCodec<Share[]> = {
+  table: "shares",
+  columns: ["kind", "subject", "created_at", "revoked_at"],
+  rows: (shares) =>
+    shares.map((s) => ({
+      key: s.id,
+      doc: s,
+      columns: {
+        kind: s.kind,
+        subject: s.kind === "binder" ? s.binderId : s.setId,
+        created_at: s.createdAt,
+        revoked_at: s.revokedAt ?? null,
+      },
+    })),
+  fromDocs: (docs) => parseRows(docs, parseShare),
+};
+
 export class ShareStore {
   private shares = new Map<string, Share>();
+  private readonly storage: StoreStorage<Share[]>;
 
-  constructor(private readonly filePath: string) {
+  /** A file path (the JSON store) or a storage (server/stores.ts). */
+  constructor(source: string | StoreStorage<Share[]>) {
+    this.storage = typeof source === "string" ? jsonFileStorage(source, sharesJson) : source;
     this.load();
   }
 
@@ -84,12 +123,19 @@ export class ShareStore {
   private unavailable: string | null = null;
 
   private load(): void {
-    const read = readArrayStore(this.filePath, (row) => (isShare(row) ? withKind(row) : null));
-    if (read.kind === "ok") for (const share of read.rows) this.shares.set(share.id, share);
+    this.shares = new Map();
+    this.unavailable = null;
+    const read = this.storage.load();
+    if (read.kind === "ok") for (const share of read.value) this.shares.set(share.id, share);
     if (read.kind === "corrupt") {
       this.unavailable = read.reason;
-      logUnavailable("shares", this.filePath, read.reason);
+      logUnavailable("shares", this.storage.label, read.reason);
     }
+  }
+
+  /** Another process committed (SQLite only): read again before answering. */
+  private fresh(): void {
+    if (this.storage.changed()) this.load();
   }
 
   /**
@@ -99,7 +145,7 @@ export class ShareStore {
    */
   private persist(): void {
     if (this.unavailable) throw new StoreUnavailableError("shares", this.unavailable);
-    writeFileAtomic(this.filePath, JSON.stringify([...this.shares.values()], null, 2));
+    this.storage.save([...this.shares.values()]);
   }
 
   /**
@@ -110,6 +156,7 @@ export class ShareStore {
    * and cannot see to revoke.
    */
   createOrReuse(setId: string, setName: string, now = Date.now()): SetShare {
+    this.fresh();
     for (const share of this.shares.values()) {
       if (share.kind === "set" && share.setId === setId && share.revokedAt === undefined) {
         // Keep the name current: a set renamed upstream should not leave the
@@ -145,6 +192,7 @@ export class ShareStore {
    * rather than minting a new one — the link is to the binder, not to its name.
    */
   createOrReuseBinder(binderId: string, binderName: string, now = Date.now()): BinderShare {
+    this.fresh();
     for (const share of this.shares.values()) {
       if (share.kind === "binder" && share.binderId === binderId && share.revokedAt === undefined) {
         if (share.binderName !== binderName) {
@@ -171,6 +219,7 @@ export class ShareStore {
 
   /** The live link for a binder, if it has one. Lets the owner show its state. */
   liveForBinder(binderId: string): BinderShare | null {
+    this.fresh();
     for (const share of this.shares.values()) {
       if (share.kind === "binder" && share.binderId === binderId && share.revokedAt === undefined) {
         return share;
@@ -180,12 +229,14 @@ export class ShareStore {
   }
   /** A live share, or null when unknown or revoked. Never says which. */
   get(id: string): Share | null {
+    this.fresh();
     const share = this.shares.get(id);
     if (!share || share.revokedAt !== undefined) return null;
     return share;
   }
 
   revoke(id: string, now = Date.now()): boolean {
+    this.fresh();
     const share = this.shares.get(id);
     if (!share || share.revokedAt !== undefined) return false;
     this.shares.set(id, { ...share, revokedAt: now });
@@ -195,6 +246,7 @@ export class ShareStore {
 
   /** Every live share, for a "what am I sharing" list. */
   live(): Share[] {
+    this.fresh();
     return [...this.shares.values()]
       .filter((s) => s.revokedAt === undefined)
       .sort((a, b) => b.createdAt - a.createdAt);
