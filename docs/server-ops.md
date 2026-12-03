@@ -41,8 +41,13 @@ Two independent targets — the frontend alone is often not enough:
 gh workflow run "deploy-pages.yml" --repo vekbui96/cardlens
 
 # 2. Server (only when server/ or shared src/ changed)
-ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens fetch origin main --quiet; git -C D:\services\cardlens reset --hard origin/main --quiet; Restart-Service cardlens\""
+ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens fetch origin main --quiet; git -C D:\services\cardlens reset --hard origin/main --quiet; Restart-Service cardlens; Get-Service cardlens-public -ErrorAction SilentlyContinue | Where-Object StartType -ne Disabled | Restart-Service\""
 ```
+
+**Two services once option C is applied** (`cardlens` = owner on 8787, `cardlens-public` = public
+on 8789, one Funnel origin routed by path prefix; `docs/runbook.md`, "Two processes behind one
+origin"). The command above restarts the owner first, then public: only the owner migrates, and
+public refuses an older schema.
 
 The server has been silently stale before, running validation that rejected finishes the client could produce — rows were dropped on sync and it looked like nothing happened. **After changing anything under `server/` or the shared `src/` files listed in `tsconfig.node.json`, deploy both.**
 
@@ -59,7 +64,7 @@ a `PSSecurityException` amid the other output and installs nothing. Use
 
 ```bash
 ssh server-pc "cd /d D:\services\cardlens && npm.cmd install --no-audit --no-fund"
-ssh server-pc "powershell -NoProfile -Command \"Restart-Service cardlens\""
+ssh server-pc "powershell -NoProfile -Command \"Restart-Service cardlens; Get-Service cardlens-public -ErrorAction SilentlyContinue | Where-Object StartType -ne Disabled | Restart-Service\""
 ```
 
 **Never `--omit=dev` here.** The service is `tsx server/index.ts` and `tsx` is a

@@ -45,7 +45,7 @@ server needs deploying too, not just Pages. Check that list before assuming
 frontend-only.
 
 ```bash
-ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens fetch origin main --quiet; git -C D:\services\cardlens reset --hard origin/main --quiet; Restart-Service cardlens\""
+ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens fetch origin main --quiet; git -C D:\services\cardlens reset --hard origin/main --quiet; Restart-Service cardlens; Get-Service cardlens-public -ErrorAction SilentlyContinue | Where-Object StartType -ne Disabled | Restart-Service\""
 ```
 
 - **A new npm dependency is a step BEFORE the restart**, and `npm` is not callable
