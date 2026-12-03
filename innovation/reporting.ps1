@@ -461,7 +461,7 @@ function Format-RunDataComment {
     [void]$sb.AppendLine('## Run data'); [void]$sb.AppendLine()
     [void]$sb.AppendLine((Get-RunDataContextLine $Data $RunId $Mode $Trigger)); [void]$sb.AppendLine()
     # the needs-Ve flag (run-loop.ps1): loud, right under the context line, before the numbers
-    if ($NeedsVe) { [void]$sb.AppendLine("> **NEEDS VE: the loop is stopped.** $NeedsVe"); [void]$sb.AppendLine() }
+    if ($NeedsVe) { [void]$sb.AppendLine("> **NEEDS VE: deploys are paused.** $NeedsVe"); [void]$sb.AppendLine() }
     $sessionDur = $null; if ($Data.DurationMs) { $sessionDur = [TimeSpan]::FromMilliseconds($Data.DurationMs) } else { $sessionDur = $Data.Wall }
     $tCost = Format-RunDataCost $t
     if ($Part) {

@@ -1838,7 +1838,7 @@ function Set-LoopNeedsVe {
     try {
         $rec = New-NeedsVeRecord -RunId $RunId -Loop 'cardlens' -Reason $Reason -Issues @($Issue) -ClearCommand $NeedsVeClear
         $r = Set-NeedsVeFlag -Path $NeedsVePath -Record $rec
-        Write-Log "needs-ve: flag $r [$NeedsVePath]: every automatic run is skipped until Ve clears it ($NeedsVeClear)" $(if ($r -like 'error*') { 'ERROR' } else { 'WARN' })
+        Write-Log "needs-ve: flag $r [$NeedsVePath]: this loop's deploys are paused until Ve clears it ($NeedsVeClear)" $(if ($r -like 'error*') { 'ERROR' } else { 'WARN' })
         $script:NeedsVeSetThisRun = $Reason
         if ($r -like 'error*') { [void]$problems.Add("the needs-Ve flag could not be written ($r): drain.json still stops the queue drain, but refill and approval runs would not be stopped") }
         if ($r -eq 'set' -and $Issue -gt 0 -and -not $DryRun) {
@@ -1857,35 +1857,20 @@ $runNotes = New-Object System.Collections.ArrayList
 $serverDeploy = 'unavailable'; $serverWhy = ''
 $focus = ''; $product = ''
 try {
-    # ---- the needs-Ve flag: an uncertain deploy stops EVERY run (FULL, PROPOSE_ONLY, the weekly review) until Ve clears it ----
-    # Checked before the decision collector, the queue, the clone and any session: nothing is built, merged, deployed,
-    # proposed or reviewed, $0. Not even the read-only Phase B: Ve asked for every automatic run to stop, and a proposal
-    # run would refill the queue the next runs build from. drain.json is not rewritten (no queue is read).
+    # ---- the needs-Ve flag: an uncertain deploy pauses this loop's DEPLOYS until Ve clears it (Ve, 2026-12-03) ----
+    # Checked before the decision collector, the queue, the clone and any session. A FULL run is downgraded to
+    # PROPOSE_ONLY: no Phase A (nothing built, merged or deployed, no parked merge, no lessons PR), while Phase B
+    # (proposals, request planning, reviews) goes on, so "waiting on Ve" no longer stops all work. PROPOSE_ONLY and the
+    # weekly review run as asked. drain.json is not rewritten (only a FULL run writes it), so the queue drain stays off.
+    $script:DeploysPaused = ''
     $nv = Get-NeedsVeState -Path $NeedsVePath -Kind "$mode run"
     if ($nv.Blocked) {
-        Write-Log "needs-ve: $($nv.Reason) [$NeedsVePath]" 'ERROR'
-        if ($DryRun) { Write-Log 'needs-ve: a real run would stop here with no claude session (dry run: carrying on to show the plan)' 'WARN' }
-        else {
-            $nvWhy = $nv.Reason -replace '^.*? skipped: ', ''
-            $resLine = "LOOP-RESULT: FAILED NEEDS VE: the needs-Ve flag is set ($nvWhy); no session started, nothing built, merged, deployed or proposed until Ve clears it"
-            $sumLines = @('Needs-Ve stop (no claude session started): the loop is stopped until Ve clears the flag.',
-                "- $nvWhy.",
-                "- Flag: $NeedsVePath",
-                "- Check production (README ""Needs Ve: an uncertain deploy""), then clear it from a normal PowerShell: $NeedsVeClear",
-                $resLine)
-            $utf8 = New-Object Text.UTF8Encoding $false
-            [IO.File]::WriteAllText((Join-Path $script:LoopHome "logs\run-$RunId.summary.txt"), ($sumLines -join "`r`n"), $utf8)
-            $nvRec = $null; try { $nvRec = [IO.File]::ReadAllText($NeedsVePath) | ConvertFrom-Json } catch { }
-            $rd = [ordered]@{ runId = $RunId; mode = $mode; status = 'FAILED'; precheck = 'needs-ve flag set'; claudeStarted = $false
-                needsVe = [ordered]@{ set = $true; key = $nv.Key; reason = $nvWhy; path = $NeedsVePath; clear = $NeedsVeClear; record = $nvRec }
-                totals = [ordered]@{ Turns = 0; Requests = 0; Input = 0; Output = 0; CacheRead = 0; CacheWrite = 0; Cost = 0; Models = @() }
-                issues = @(); createdIssues = @(); sessions = @() }
-            [IO.File]::WriteAllText((Join-Path $script:LoopHome "logs\run-$RunId.rundata.json"), ($rd | ConvertTo-Json -Depth 6), $utf8)
-            Write-Log 'result: subtype=precheck is_error=False turns=0 cost=0 (needs-Ve flag set: no claude session)'
-            Write-Log $resLine
-            $exitCode = 1
-            return
-        }
+        $script:DeploysPaused = $nv.Reason -replace '^.*? skipped: ', ''
+        if ($mode -eq 'FULL') {
+            $mode = 'PROPOSE_ONLY'; $ProposeOnly = $true
+            Write-Log "needs-ve: deploys paused, running as PROPOSE_ONLY (proposals and request planning only; nothing built, merged or deployed): $($script:DeploysPaused) [$NeedsVePath]" 'WARN'
+        } else { Write-Log "needs-ve: deploys paused ($($script:DeploysPaused)); a $mode run deploys nothing, carrying on [$NeedsVePath]" 'WARN' }
+        [void]$runNotes.Add("NEEDS VE: deploys paused, this run was $mode (no build, merge or deploy) until Ve checks production and clears the flag: $NeedsVeClear")
     }
 
     # ---- environment ------------------------------------------------------------------------
@@ -1988,6 +1973,7 @@ try {
                 "- Phase B: $(if ($coord) { "idle, no Observer or PM session: $(@($coord.Decision.Reasons) -join '; ')" } elseif ($pbCap) { $pbCap } elseif (-not $pbOk) { "the $pbKind model is not allowed by the $($budget.Reason)" } else { "no free proposal slot ($(@($queue.slots.awaitingReview).Count) proposals awaiting review, cap $($queue.slots.cap); approved and failed proposals do not count)" }).")
         }
         if ($waitLine) { $sumLines += "- $waitLine" }
+        if ($script:DeploysPaused) { $sumLines += "- NEEDS VE: deploys paused ($($script:DeploysPaused)); clear it after checking production: $NeedsVeClear" }
         $sliceWaitLine = Format-SliceWaitLine $queue
         if ($sliceWaitLine) { $sumLines += "- $sliceWaitLine" }
         if ($queue -and ($queue.PSObject.Properties.Name -contains 'viaPolicy')) { $vpl = Format-ViaPolicyLine -Entries @($queue.viaPolicy); if ($vpl) { $sumLines += "- $vpl" } }
@@ -2005,7 +1991,7 @@ try {
                 precheck = $pre.Reason; claudeStarted = $false; dailyCaps = [ordered]@{ build = $buildCapD.Reason; $pbKind = $pbCapD.Reason }; totals = [ordered]@{ Turns = 0; Requests = 0; Input = 0; Output = 0; CacheRead = 0; CacheWrite = 0; Cost = 0; Models = @() }
                 issues = @(); createdIssues = @(); sessions = @(); waitingOnVe = $waitLine; waitingOnSlice = @(Get-SliceWaitRunData $queue)
                 budget = [ordered]@{ verdict = $budget.Verdict; reason = $budget.Reason; failedOpen = $budget.Warn; deferred = @($deferred | ForEach-Object { $_.Issue }) }
-                coordinator = @(if ($coord) { @($coord.Decision.Reasons) }) }
+                coordinator = @(if ($coord) { @($coord.Decision.Reasons) }); deploysPaused = $script:DeploysPaused }
             [IO.File]::WriteAllText((Join-Path $script:LoopHome "logs\run-$RunId.rundata.json"), ($rd | ConvertTo-Json -Depth 5), $utf8)
             Write-Log 'result: subtype=precheck is_error=False turns=0 cost=0 (no claude session)'
             Write-Log $resLine
@@ -2526,7 +2512,7 @@ try {
     }
     foreach ($r in $runNotes) { [void]$sum.Add("- $r") }
     foreach ($p in $problems) { [void]$sum.Add("- RUNNER: $p") }
-    if ($script:NeedsVeSetThisRun) { [void]$sum.Add("- NEEDS VE: the needs-Ve flag is set ($NeedsVePath). Every automatic run of this loop (daily, approval, request, refill, drain) is skipped until Ve checks production and clears it: $NeedsVeClear") }
+    if ($script:NeedsVeSetThisRun) { [void]$sum.Add("- NEEDS VE: the needs-Ve flag is set ($NeedsVePath). Deploys of this loop pause (builds, approvals, the queue drain; proposals and request planning go on) until Ve checks production and clears it: $NeedsVeClear") }
     foreach ($s in $sessions) {
         $nm = $s.Kind; if ($s.Issue) { $nm += " #$($s.Issue)" }
         [void]$sum.Add(''); [void]$sum.Add("=== $nm session summary ===")
@@ -2567,7 +2553,7 @@ try {
             $posted = Publish-LoopRunData -Sessions @($ran | ForEach-Object { [pscustomobject]@{ Path = $_.Path; Kind = $_.Kind; Issue = $(if ($_.Kind -in @('intake', 'qa', 'ux')) { 0 } else { $_.Issue }); Model = $_.Model; About = $(if ($_.Kind -in @('qa', 'ux')) { $_.Issue } else { 0 }) } }) -Status $st `
                 -Repo $script:Repo -GhExe $script:GhExe -RunId $RunId -Mode $mode -Trigger $trigger -LoopHome $script:LoopHome -Waiting $waitLine -Approvals $approvalOf `
                 -WaitingOnSlice @(Get-SliceWaitRunData $finalQueue) -QaLines $script:QaLines -ContextPacks $script:ContextPackOf -NoPost:$DryRun `
-                -NeedsVe $(if ($script:NeedsVeSetThisRun) { "Run ``$RunId`` left a deploy uncertain ($($script:NeedsVeSetThisRun)). Every automatic run is skipped until Ve checks production and clears it: ``$NeedsVeClear``" } else { '' })
+                -NeedsVe $(if ($script:NeedsVeSetThisRun) { "Run ``$RunId`` left a deploy uncertain ($($script:NeedsVeSetThisRun)). Its deploys are paused (no build, merge or deploy) until Ve checks production and clears it: ``$NeedsVeClear``" } else { '' })
             Write-Log "run data: $posted comment(s) posted"
         } catch { Write-Log "run data / progress reporting skipped: $_" 'WARN' }
     }

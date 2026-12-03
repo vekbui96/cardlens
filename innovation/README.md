@@ -747,14 +747,14 @@ way, a failed rollback, a session that ended between merge and deploy), the runn
 reason, time). It is a file of its own: no later run, `drain.json` or label can overwrite or lift it. While it
 exists:
 
-- every run of the loop (the daily task, `Start-ScheduledTask`, `-ProposeOnly`) stops before any claude session:
-  summary `Needs-Ve stop`, `LOOP-RESULT: FAILED NEEDS VE: ...`, cost 0, exit 1. Nothing is built, merged, deployed or
-  proposed, and `drain.json` is not rewritten;
-- the approval watcher starts the loop for nothing (approvals, requests, refill, queue drain) and logs each skipped
-  trigger once: `... approval skipped: NEEDS VE since ...`. Approvals made in the meantime are not used up: they start
-  the loop once the flag is cleared;
+- only this loop's **deploys** pause (Ve, 2026-12-03; before, every run stopped): a FULL run runs as PROPOSE_ONLY
+  (log `needs-ve: deploys paused, running as PROPOSE_ONLY`; no Phase A, so nothing is built, merged or deployed, and
+  `drain.json` is not rewritten), while proposals, request planning and reviews go on. Other loops are not affected;
+- the approval watcher (and the ops hub's queue) start no build: approvals, releases and the queue drain are logged
+  once (`... approval skipped: NEEDS VE since ...`) and not used up, so they start the loop once the flag is cleared;
+  requests and refill still start it (`... goes ahead (deploys paused) ...`);
 - the run that set it says so in its summary (`NEEDS VE: the needs-Ve flag is set ...`), its run data
-  (`needsVe`) and a `## Needs Ve: the loop is stopped` comment on the issue, plus a loud `NEEDS VE: the loop is stopped` line at the top of its Run data comment.
+  (`needsVe`) and a `## Needs Ve: deploys are paused` comment on the issue, plus a loud `NEEDS VE: deploys are paused` line at the top of its Run data comment.
 
 What to check, then clear it (normal PowerShell):
 
@@ -764,7 +764,8 @@ D:\projects\cardlens\innovation\clear-needs-ve.ps1                 # shows the f
 Get-Content C:\Users\Ve Bui\.innovation-loop-cardlens\logs\run-<runId>.summary.txt
 Get-Content C:\Users\Ve Bui\.innovation-loop-cardlens\state\deploy-<n>*.json, C:\Users\Ve Bui\.innovation-loop-cardlens\state\rollback-<n>*.json
 # 2. production: load the live site and the health check; fix by hand (deploy, roll back, revert) as needed
-# 3. clear it, saying what you checked (kept with the record in state\needs-ve-cleared-<time>.json and logs\needs-ve.log)
+# 3. clear it, saying what you checked (kept with the record in state\needs-ve-cleared-<time>.json and logs\needs-ve.log);
+#    or press Continue (or Rollback) on the item in the private Commons Loops inbox, which runs the same script
 D:\projects\cardlens\innovation\clear-needs-ve.ps1 -Clear -Note "live site OK; #39 reverted by hand"
 ```
 
