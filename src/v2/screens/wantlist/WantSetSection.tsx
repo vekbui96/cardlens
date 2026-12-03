@@ -38,7 +38,10 @@ export function WantSetSection({
   ownedNumbers,
   filters,
   onState,
+  onRetryReady,
 }: {
+  /** Handed this set's retry, so the shopping view can run it while this section is hidden. */
+  onRetryReady?: (key: string, retry: () => void) => void;
   setId: string;
   setName: string;
   /** Collector numbers held, or null when they do not add up to the cards held (never guessed). */
@@ -87,6 +90,15 @@ export function WantSetSection({
     onState(setId, kind, kind === "ready" ? want : null);
   }, [onState, setId, kind, want]);
 
+  const retry = () => {
+    view.refetch();
+    if (printingsFailed) void printingsQuery.refetch();
+  };
+  // Every render, so the registered retry always sees the current queries.
+  useEffect(() => {
+    if (kind === "error") onRetryReady?.(setId, retry);
+  });
+
   const shown = useMemo(() => (want ? applyWantFilters(want, filters) : null), [want, filters]);
 
   // Another set is chosen: this one stays loaded (its numbers feed the filter list) but is not shown.
@@ -100,10 +112,7 @@ export function WantSetSection({
         title={setName}
         headingLevel={2}
         stillWorks="The other sets on your Want list are not affected."
-        onRetry={() => {
-          view.refetch();
-          if (printingsFailed) void printingsQuery.refetch();
-        }}
+        onRetry={retry}
       >
         Could not load {setName}.
       </ErrorNotice>
