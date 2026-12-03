@@ -234,6 +234,46 @@ test.describe("want list", () => {
     await expect(set).toHaveValue("swsh3");
   });
 
+  test("the shopping view keeps its budget and ticks across a card visit and off and on", async ({
+    page,
+  }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    const main = page.getByRole("main");
+    const chip = page.getByRole("button", { name: "Shopping view" });
+    const budget = page.getByLabel("Shopping budget (USD)");
+    const kept = async () => {
+      await expect(chip).toHaveAttribute("aria-pressed", "true");
+      await expect(budget).toHaveValue("350");
+      await expect(main.getByRole("checkbox").first()).toBeChecked();
+      await expect(page.getByTestId("shopping-total")).toHaveText("Picked: 1 card, $300.00");
+    };
+    await chip.click();
+    await budget.fill("350");
+    // Every priced row has arrived before one is ticked, so "first" stays the same card.
+    await expect(main).toContainText("$390.92 in all");
+    await main.getByRole("checkbox").first().check();
+    await kept();
+
+    await main
+      .getByRole("link", { name: /Unpriced/ })
+      .first()
+      .click();
+    // Count, not visibility: while the card screen's chunk loads, Suspense only hides the Want list.
+    await expect(page.getByTestId("shopping-total")).toHaveCount(0);
+    await page.goBack();
+    await kept();
+
+    await chip.click();
+    await expect(budget).toHaveCount(0);
+    await chip.click();
+    await kept();
+
+    await page.reload();
+    await expect(chip).toHaveAttribute("aria-pressed", "false");
+  });
+
   test("a shopping row shows its whole finish at 390px", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await seedWantList(page);
@@ -367,6 +407,33 @@ test.describe("want list @visual", () => {
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);
     await expect(page).toHaveScreenshot("wantlist-shopping-hidden-pick.png", { fullPage: true });
+  });
+
+  test("the shopping view after coming back from a card", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    const headline = "To finish: 5 cards missing across 3 sets, 3 priced, about $378.42, 2 unpriced";
+    await expect(page.getByTestId("want-headline")).toHaveText(headline);
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await page.getByLabel("Shopping budget (USD)").fill("350");
+    await page.getByRole("checkbox").first().check();
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: /Unpriced/ })
+      .first()
+      .click();
+    await expect(page).toHaveURL(/#\/card\//);
+    // Count, not visibility: while the card screen's chunk loads, Suspense only hides the Want list.
+    await expect(page.getByTestId("want-headline")).toHaveCount(0);
+    await page.goBack();
+    await expect(page.getByTestId("want-headline")).toHaveText(headline);
+    await expect(page.getByTestId("shopping-budget")).toHaveText("$50.00 left of $350.00");
+    await expect(page.getByRole("button", { name: "Copy shopping list" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-shopping-return.png", { fullPage: true });
   });
 
   test("a chased set with no owned cards", async ({ page }) => {
