@@ -36,7 +36,22 @@ const PRINTINGS: Record<string, Record<string, Array<[string, number | null]>>> 
     "58": [["normal", 1.5]],
   },
   swsh7: { "215": [["holo", 80]] },
+  // Not started: only listed once it is chased.
+  swsh1: {
+    "1": [["normal", null]],
+    "25": [["holo", 20]],
+  },
 };
+
+/** The goals store's key (`src/storage/goals.ts`). */
+const GOALS_KEY = "cardlens:v1:goals:v1";
+
+async function seedChased(page: Page): Promise<void> {
+  await page.addInitScript(
+    ([key, goals]) => localStorage.setItem(key as string, JSON.stringify(goals)),
+    [GOALS_KEY, { v: 1, sets: [{ setId: "swsh1", scope: "base" }], cards: [] }] as const,
+  );
+}
 
 async function seedWantList(page: Page): Promise<void> {
   const rows = OWNED.map(([cardId, setId, number, finish], i) => ({
@@ -130,5 +145,15 @@ test.describe("want list @visual", () => {
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);
     await expect(page).toHaveScreenshot("wantlist.png", { fullPage: true });
+  });
+
+  test("a chased set with no owned cards", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    await expect(page.getByTestId("want-headline")).toHaveText(HEADLINE);
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-chased.png", { fullPage: true });
   });
 });
