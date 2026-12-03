@@ -6,6 +6,8 @@ import { isChasing, readGoals } from "../../../storage/goals.ts";
 import { Chip, Panel, Stack } from "../../primitives/index.ts";
 import { ChasedSets } from "./ChasedSets.tsx";
 import { CopyWantList } from "./CopyWantList.tsx";
+import { ShoppingView } from "./ShoppingView.tsx";
+import { buildShopping, type ShoppingEntry } from "./shopping.ts";
 import { SetSkeleton, WantSetSection, type SectionKind } from "./WantSetSection.tsx";
 import { WantedCards } from "./WantedCards.tsx";
 import {
@@ -143,6 +145,36 @@ export function WantListScreen() {
   const failed = started.filter((s) => states[s.setId]?.kind === "error").length;
   const knownSets = Object.keys(ownedCountsBySet).filter((id) => (ownedCountsBySet[id] ?? 0) > 0).length;
 
+  // The shopping view: what is on screen plus the single wanted cards, priced as their rows price them.
+  const [shopping, setShopping] = useState(false);
+  const [singles, setSingles] = useState<Record<string, ShoppingEntry | null>>({});
+  const onResolved = useCallback((cardId: string, entry: ShoppingEntry | null) => {
+    setSingles((prev) =>
+      cardId in prev && JSON.stringify(prev[cardId]) === JSON.stringify(entry)
+        ? prev
+        : { ...prev, [cardId]: entry },
+    );
+  }, []);
+  const shoppingList = buildShopping([
+    ...copySections.flatMap(({ setName, want }) =>
+      want.cards.map((c) => ({
+        cardId: c.cardId ?? `${setName}-${c.collectorNumber}`,
+        name: c.name ?? `Card ${c.collectorNumber}`,
+        setName,
+        collectorNumber: c.collectorNumber,
+        finish: c.finish,
+        price: c.price,
+      })),
+    ),
+    ...wanted.flatMap((id) => singles[id] ?? []),
+  ]);
+  const singlesPending = wanted.filter((id) => !(id in singles)).length;
+  const singlesFailed = wanted.filter((id) => singles[id] === null).length;
+  const notLoaded = [
+    ...(failed > 0 ? [plural(failed, "set", "sets")] : []),
+    ...(singlesFailed > 0 ? [plural(singlesFailed, "wanted card", "wanted cards")] : []),
+  ];
+
   return (
     <Stack gap={5}>
       <header>
@@ -177,6 +209,18 @@ export function WantListScreen() {
           </Stack>
         )}
       </header>
+
+      {started.length > 0 || wanted.length > 0 ? (
+        <div className={styles.chips}>
+          <Chip
+            tone={shopping ? "accent" : "default"}
+            pressed={shopping}
+            onPress={() => setShopping(!shopping)}
+          >
+            Shopping view
+          </Chip>
+        </div>
+      ) : null}
 
       {started.length > 0 ? (
         <Stack gap={3}>
@@ -220,71 +264,90 @@ export function WantListScreen() {
             </div>
           ) : null}
           <div role="group" aria-label="Sort" className={styles.chips}>
-            {(Object.keys(WANT_SORT_LABELS) as WantSort[]).map((sort) => (
-              <Chip
-                key={sort}
-                tone={filters.sort === sort ? "accent" : "default"}
-                pressed={filters.sort === sort}
-                onPress={() => update({ ...filters, sort })}
-              >
-                {WANT_SORT_LABELS[sort]}
-              </Chip>
-            ))}
+            {shopping
+              ? null
+              : (Object.keys(WANT_SORT_LABELS) as WantSort[]).map((sort) => (
+                  <Chip
+                    key={sort}
+                    tone={filters.sort === sort ? "accent" : "default"}
+                    pressed={filters.sort === sort}
+                    onPress={() => update({ ...filters, sort })}
+                  >
+                    {WANT_SORT_LABELS[sort]}
+                  </Chip>
+                ))}
             {filtering ? (
               <Chip onPress={() => update({ ...filters, setId: null, rarities: [] })}>Clear filters</Chip>
             ) : null}
-            <CopyWantList sections={copySections} notLoaded={failed} ready={loading === 0} />
+            {shopping ? null : (
+              <CopyWantList sections={copySections} notLoaded={failed} ready={loading === 0} />
+            )}
           </div>
         </Stack>
       ) : null}
 
-      {sets === undefined ? (
-        <SetSkeleton setName="Sets" />
-      ) : (
-        <ChasedSets
-          rows={started
-            .filter((s) => isChasing(goals, s.setId))
-            .map((s) => ({
-              setId: s.setId,
-              setName: s.setName,
-              kind: states[s.setId]?.kind ?? "loading",
-              want: states[s.setId]?.want ?? null,
-            }))}
-          total={totals.total}
-          partial={(loading ?? 0) > 0 || failed > 0}
+      {shopping ? (
+        <ShoppingView
+          list={shoppingList}
+          notLoaded={notLoaded}
+          ready={loading === 0 && singlesPending === 0}
         />
-      )}
-
-      <WantedCards cardIds={wanted} />
-
-      {started.map((set) =>
-        allowed.has(set.setId) ? (
-          <WantSetSection
-            key={set.setId}
-            setId={set.setId}
-            setName={set.setName}
-            ownedNumbers={set.ownedNumbers}
-            filters={filters}
-            onState={onState}
-          />
-        ) : filters.setId === null || filters.setId === set.setId ? (
-          <SetSkeleton key={set.setId} setName={set.setName} />
-        ) : null,
-      )}
-
-      {loading === 0 && failed === 0 && filtering && totals.missing > 0 && shownTotals.missing === 0 ? (
-        <Panel title="Nothing matches" headingLevel={2}>
-          <p className={styles.meta}>No missing card matches these filters. Clear them to see everything.</p>
-        </Panel>
       ) : null}
 
-      {loading === 0 && started.length > 0 && totals.missing === 0 && failed === 0 ? (
-        <Panel title="Nothing missing" headingLevel={2}>
-          <p className={styles.meta}>
-            Every set you have started is complete, as far as its printings are known.
-          </p>
-        </Panel>
-      ) : null}
+      {/* Hidden, not unmounted, while shopping: these are what load the cards and prices. */}
+      <div hidden={shopping}>
+        <Stack gap={5}>
+          {sets === undefined ? (
+            <SetSkeleton setName="Sets" />
+          ) : (
+            <ChasedSets
+              rows={started
+                .filter((s) => isChasing(goals, s.setId))
+                .map((s) => ({
+                  setId: s.setId,
+                  setName: s.setName,
+                  kind: states[s.setId]?.kind ?? "loading",
+                  want: states[s.setId]?.want ?? null,
+                }))}
+              total={totals.total}
+              partial={(loading ?? 0) > 0 || failed > 0}
+            />
+          )}
+
+          <WantedCards cardIds={wanted} onResolved={onResolved} />
+
+          {started.map((set) =>
+            allowed.has(set.setId) ? (
+              <WantSetSection
+                key={set.setId}
+                setId={set.setId}
+                setName={set.setName}
+                ownedNumbers={set.ownedNumbers}
+                filters={filters}
+                onState={onState}
+              />
+            ) : filters.setId === null || filters.setId === set.setId ? (
+              <SetSkeleton key={set.setId} setName={set.setName} />
+            ) : null,
+          )}
+
+          {loading === 0 && failed === 0 && filtering && totals.missing > 0 && shownTotals.missing === 0 ? (
+            <Panel title="Nothing matches" headingLevel={2}>
+              <p className={styles.meta}>
+                No missing card matches these filters. Clear them to see everything.
+              </p>
+            </Panel>
+          ) : null}
+
+          {loading === 0 && started.length > 0 && totals.missing === 0 && failed === 0 ? (
+            <Panel title="Nothing missing" headingLevel={2}>
+              <p className={styles.meta}>
+                Every set you have started is complete, as far as its printings are known.
+              </p>
+            </Panel>
+          ) : null}
+        </Stack>
+      </div>
     </Stack>
   );
 }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { buildPrintingIndex } from "../../../models/printingIndex.ts";
 import { chaseSet, EMPTY_GOALS, writeGoals } from "../../../storage/goals.ts";
 import { WantListScreen } from "./WantListScreen.tsx";
@@ -30,6 +30,7 @@ vi.mock("../../../app/LibraryProvider.tsx", () => ({
 const wantedCards: Record<string, { name: string; setName: string; collectorNumber: string }> = {
   "sv9-7": { name: "Chase Card", setName: "Unowned Set", collectorNumber: "7" },
   "sv9-8": { name: "Mystery Card", setName: "Unowned Set", collectorNumber: "8" },
+  "sv2-1": { name: "Twice Listed", setName: "Chased Set", collectorNumber: "1" },
 };
 vi.mock("../../../hooks/useCardDetails.ts", () => ({
   useCardDetails: (id: string) => ({
@@ -86,6 +87,19 @@ describe("WantListScreen goals", () => {
     expect(screen.getByRole("link", { name: /Mystery Card.*Unpriced/ })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /sv1-1/ })).toBeNull();
     expect(screen.getByText("2 wanted")).toBeTruthy();
+  });
+
+  it("shops missing and wanted cards together, most expensive first", () => {
+    writeGoals({ ...chaseSet(EMPTY_GOALS, "sv2"), cards: ["sv9-7", "sv9-8", "sv2-1"] });
+    render(<WantListScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Shopping view" }));
+    const names = screen.getAllByRole("checkbox").map((box) => box.closest("label")?.textContent ?? "");
+    expect(names).toHaveLength(3);
+    expect(names[0]).toContain("$30.00");
+    expect(names[1]).toContain("Chase Card");
+    expect(names[2]).toContain("$10.00");
+    expect(screen.getByText("2 not in the total")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy shopping list" })).toBeTruthy();
   });
 
   it("shows no wanted panel when nothing is wanted", () => {
