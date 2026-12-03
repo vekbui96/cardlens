@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { buildShopping } from "./shopping.ts";
+import { resetShoppingMemory } from "./shoppingMemory.ts";
 import { ShoppingView } from "./ShoppingView.tsx";
 
 const base = { setName: "Set", collectorNumber: "1", finish: "normal" };
@@ -11,6 +12,33 @@ const list = buildShopping([
 ]);
 
 describe("ShoppingView", () => {
+  beforeEach(resetShoppingMemory);
+
+  it("keeps the typed budget and ticks when it is closed and opened again", () => {
+    const first = render(<ShoppingView list={list} notLoaded={[]} ready />);
+    const status = () => screen.getByRole("status");
+    expect(status().hasAttribute("data-restored")).toBe(false);
+    fireEvent.change(screen.getByLabelText("Shopping budget (USD)"), { target: { value: "45" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Big/ }));
+    first.unmount();
+
+    render(<ShoppingView list={list} notLoaded={[]} ready />);
+    expect(screen.getByLabelText<HTMLInputElement>("Shopping budget (USD)").value).toBe("45");
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /Big/ }).checked).toBe(true);
+    expect(screen.getByTestId("shopping-total")).toHaveTextContent("Picked: 1 card, $40.00");
+    expect(status().hasAttribute("data-restored")).toBe(true);
+  });
+
+  it("does not count a held tick for a card that has left the list", () => {
+    const first = render(<ShoppingView list={list} notLoaded={[]} ready />);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Big/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Small/ }));
+    first.unmount();
+
+    render(<ShoppingView list={buildShopping([list.priced[1]!])} notLoaded={[]} ready />);
+    expect(screen.getByTestId("shopping-total")).toHaveTextContent("Picked: 1 card, $10.00");
+  });
+
   it("runs a total against the typed budget as cards are ticked, leaving unpriced ones out", () => {
     render(<ShoppingView list={list} notLoaded={[]} ready />);
     expect(screen.getByTestId("shopping-budget")).toHaveTextContent("No budget set");
