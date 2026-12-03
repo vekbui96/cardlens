@@ -57,6 +57,12 @@ $v = Get-FlakyRerunVerdict -FailedLog ($logBulk + "`n  2) [chromium] > e2e/binde
 Check (-not $v.Allowed -and $v.Reason -match 'binders\.spec\.ts') 'a non-flaky spec also failed -> refused'
 $v = Get-FlakyRerunVerdict -FailedLog $logBulk -RunAttempt 1 -FailedJobs @('Playwright E2E', 'v2 Visual Regression')
 Check (-not $v.Allowed) 'visual also failed -> refused'
+$v = Get-FlakyRerunVerdict -FailedLog $logBulk -RunAttempt 1 -FailedJobs @('Playwright E2E shard 2/3', 'Playwright E2E')
+Check ($v.Allowed) 'sharded e2e: a flaky spec in one shard (plus the aggregate job) may be re-run once'
+$v = Get-FlakyRerunVerdict -FailedLog $logBulk -RunAttempt 1 -FailedJobs @('Playwright E2E shard 2/3', 'Playwright E2E', 'v2 Visual Regression')
+Check (-not $v.Allowed) 'sharded e2e: another failed job still refuses the rerun'
+Check ((Ci @((Job $verify), (Job 'Playwright E2E shard 1/3'), (Job 'Playwright E2E shard 2/3'), (Job 'v2 Visual Regression')) 11).State -eq 'refuse') 'shards alone never stand in for the required Playwright E2E job'
+Check ((Ci @((Job $verify), (Job 'Playwright E2E shard 1/3' 'completed' 'failure'), (Job 'Playwright E2E' 'completed' 'failure'), (Job 'v2 Visual Regression'))).State -eq 'failed') 'a failed shard fails the required Playwright E2E job -> fix round'
 $v = Get-FlakyRerunVerdict -FailedLog 'Error: something else' -RunAttempt 1 -FailedJobs @('Playwright E2E')
 Check (-not $v.Allowed -and $v.Reason -match 'no failing spec') 'no spec in the log -> refused'
 
@@ -312,6 +318,25 @@ $wc = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'wait-ci.ps1'))
 Check ($wc.Contains('Get-MainRedDecision') -and $wc.Contains('MAIN-RED:')) 'wait-ci.ps1 labels a failure that main has too'
 $rl = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'run-loop.ps1'))
 Check ($rl.Contains('$mainRed = Get-MainCiRed') -and $rl.IndexOf('$mainRed = Get-MainCiRed') -lt $rl.IndexOf("Invoke-Session -Kind 'build'")) 'run-loop.ps1 checks main CI before starting a build session'
+
+# ---- faster local gate (Ve, 2026-12-03): unit tests by directory, npm ci once per build ----------------------
+Check ((Get-UnitTestScope -Files @('src/v2/screens/home/Home.tsx', 'e2e/v2/home.spec.ts')).Scope -eq 'full') 'a src/ change runs the full unit suite'
+Check ((Get-UnitTestScope -Files @('server/mault.ts', 'server/mault.test.ts', 'docs/x.md')).Scope -eq 'server') 'server-only change: server/ tests only'
+Check ((Get-UnitTestScope -Files @('server\mault.ts')).Scope -eq 'server') 'Windows separators are read as repo paths'
+Check ((Get-UnitTestScope -Files @('server/index.ts', 'package.json')).Scope -eq 'full') 'a config change next to server/ runs the full suite'
+foreach ($cfgF in 'package-lock.json', 'vite.config.ts', 'tsconfig.app.json', 'public/manifest.webmanifest', 'scripts/check-v2-tokens.mjs', 'index.html', 'eslint.config.js', 'src/test/setup.ts') {
+    Check ((Get-UnitTestScope -Files @($cfgF)).Scope -eq 'full') "$cfgF -> full suite (unknown or config paths are never narrowed)"
+}
+Check ((Get-UnitTestScope -Files @('e2e/bulk-mark.spec.ts', 'e2e/v2/home.spec.ts-snapshots/home-v2-phone-linux.png', 'innovation/LOOP.md', 'Dockerfile', 'deploy/compose.yaml')).Scope -eq 'none') 'e2e, baselines, loop and deploy files: no local unit tests'
+Check ((Get-UnitTestScope -Files @()).Scope -eq 'none') 'nothing changed: no unit tests'
+$st1 = Get-InstallStamp -LockText "{`n  `"a`": 1`n}" -NodeVersion 'v24.18.0'
+Check ($st1 -match '^lock=[0-9a-f]{64} node=v24\.18\.0$') "install stamp format ($st1)"
+Check ($st1 -eq (Get-InstallStamp -LockText "{`r`n  `"a`": 1`r`n}" -NodeVersion "v24.18.0`n")) 'install stamp ignores CRLF and trailing whitespace'
+Check ($st1 -ne (Get-InstallStamp -LockText "{`n  `"a`": 2`n}" -NodeVersion 'v24.18.0') -and $st1 -ne (Get-InstallStamp -LockText "{`n  `"a`": 1`n}" -NodeVersion 'v22.0.0')) 'a lockfile or Node change invalidates the stamp'
+$tg = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'test-gate.ps1'))
+Check ($tg -match 'Remove-Item -LiteralPath \$stampPath' -and $tg -match 'WriteAllText\(\$stampPath, \$want\)') 'test-gate: the stamp is dropped before npm ci and written only after it succeeded'
+$rlg = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'run-loop.ps1'))
+Check ($rlg -match "\.loop-install-stamp") 'run-loop: Reset-Clone drops the install stamp, so each build starts with a fresh npm ci'
 
 if ($script:fail -gt 0) { Write-Host "TEST-GATE-RULES FAIL ($script:fail failed, $script:pass passed)"; exit 1 }
 Write-Host "TEST-GATE-RULES PASS ($script:pass checks)"

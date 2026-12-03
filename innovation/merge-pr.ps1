@@ -162,7 +162,7 @@ try {
     # state\) makes the gate required; a user-facing PR then merges only when the QA verdict for its exact head allows
     # it (pass / unverified / skipped), never on a QA failure (preview-rules.ps1 Get-PreviewMergeGate).
     $pvScope = Get-QaScope -Files @($files | ForEach-Object { $_.filename; $_.previous_filename } | Where-Object { $_ })
-    $pv = Get-PreviewMergeGate -Record (Read-State "preview-qa-$Issue") -RunId "$env:INNOVATION_LOOP_RUN_ID" -HeadSha $headSha -UserFacing $pvScope.UserFacing
+    $pv = Get-PreviewMergeGate -Record (Read-State "preview-qa-$Issue") -RunId "$env:INNOVATION_LOOP_RUN_ID" -HeadSha $headSha -UserFacing ($pvScope.UserFacing -and $pvScope.PreviewNeeded)
     Write-Log "preview QA gate: ok=$($pv.Ok) required=$($pv.Required) ($($pv.Why))"
     if (-not $pv.Ok) { Refuse "PREVIEW-QA: $($pv.Why)" }
     # ---- 4. CI on the exact head sha -----------------------------------------------------

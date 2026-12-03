@@ -11,6 +11,8 @@
 
   Get-CiVerdict       are the required CI jobs on the PR head green, still running, failed, or unacceptable?
   Get-FlakyRerunVerdict  may a failed CI run get its one rerun of failed jobs (known-flaky e2e specs only)?
+  Get-UnitTestScope / Get-InstallStamp  test-gate.ps1's faster local gate: which unit tests a diff needs
+                      locally (CI always runs them all), and whether node_modules already matches the lockfile
   Get-GapDecision     which protected paths between the live server and a PR / merge block it?
   Get-ProposalSlots   how many proposals await review, and how many may still be opened (the ONE cap rule)?
   Get-SpecPlan        an approved spec's slices: opened, still to open, done? (Format-SpecProgress: its checklist)
@@ -71,6 +73,42 @@ function Get-CiVerdict {
     return [pscustomobject]@{ State = $state; Summary = ($lines -join '; '); Failed = @($failed); Refuse = @($refuse) }
 }
 
+# test-gate.ps1's local unit tests (Ve, 2026-12-03: affected tests locally, the full suite stays in CI and stays
+# the merge gate). Vitest's own `--changed` / `related` cannot be used here: its import analysis fails on the
+# repo's `import.meta.glob("...index.html", { query: "?raw" })` tests. So the selection is by directory, which is
+# sound because src/ never imports server/ (test-gate.ps1 re-checks that with git grep before narrowing):
+#   full    anything under src/ (server imports shared src/ code), root config (package*.json, vite/vitest/ts
+#           config, .npmrc), public/, scripts/, or any path not listed below
+#   server  only server/ plus paths with no unit-test impact          -> `vitest run server/`
+#   none    only paths with no unit-test impact (e2e/, docs, markdown, innovation/, .github/, .claude/,
+#           deploy/, Dockerfile, visual baselines)                      -> no unit tests locally
+# -Files: repo-relative paths that differ from origin/main (committed, staged, unstaged and untracked).
+$script:UnitNoImpactRx = @('^e2e/', '^docs/', '\.md$', '^innovation/', '^\.github/', '^\.claude/', '^\.husky/', '^deploy/', '^Dockerfile$', '^\.dockerignore$', '(^|/)[^/]*-snapshots/.*\.png$', '^LICENSE')
+function Get-UnitTestScope {
+    param([string[]]$Files = @())
+    $fs = @($Files | Where-Object { "$_".Trim() } | ForEach-Object { ("$_" -replace '\\', '/').Trim() } | Sort-Object -Unique)
+    if ($fs.Count -eq 0) { return [pscustomobject]@{ Scope = 'none'; Why = 'no file differs from origin/main' } }
+    $server = @(); $other = @()
+    foreach ($f in $fs) {
+        if (@($script:UnitNoImpactRx | Where-Object { $f -match $_ }).Count -gt 0) { continue }
+        if ($f -match '^server/') { $server += $f; continue }
+        $other += $f
+    }
+    if ($other.Count -gt 0) { return [pscustomobject]@{ Scope = 'full'; Why = "full suite: $($other.Count) file(s) outside server/ can reach any test (e.g. $($other[0]))" } }
+    if ($server.Count -gt 0) { return [pscustomobject]@{ Scope = 'server'; Why = "server/ only ($($server.Count) file(s)): vitest run server/ (src/ never imports server/; CI runs the full suite)" } }
+    return [pscustomobject]@{ Scope = 'none'; Why = "no file a unit test can reach ($($fs.Count) file(s): tests, docs, e2e, deploy or loop files; CI runs the full suite)" }
+}
+
+# node_modules matches the lockfile when the stamp test-gate.ps1 wrote after its last successful `npm ci` holds the
+# same lockfile hash and Node version. run-loop.ps1 Reset-Clone deletes the stamp, so every build starts with one
+# fresh `npm ci`; later installs of the same build (the `-Step all` gate, fix rounds) skip it when nothing changed.
+function Get-InstallStamp {
+    param([string]$LockText, [string]$NodeVersion)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $h = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(("$LockText" -replace "`r`n", "`n"))) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+    return "lock=$h node=$("$NodeVersion".Trim())"
+}
+
 # Specs with known timing flakiness in CI (bulk-mark timing window, the Target specs). A failed run may get
 # ONE rerun of its failed jobs, and only when every failing spec is one of these.
 $script:FlakySpecs = @('e2e/bulk-mark.spec.ts', 'e2e/v2/target-sealed.spec.ts')
@@ -82,7 +120,8 @@ function Get-FlakyRerunVerdict {
     $specs = @([regex]::Matches("$FailedLog", '(?<![\w/.-])((?:e2e/)?(?:[\w.-]+/)*[\w.-]+\.spec\.ts)') | ForEach-Object {
             $s = $_.Groups[1].Value.Replace('\', '/'); if (-not $s.StartsWith('e2e/')) { $s = "e2e/$s" }; $s } | Select-Object -Unique)
     if ($RunAttempt -gt 1) { return [pscustomobject]@{ Allowed = $false; Reason = "run already re-run (attempt $RunAttempt); only one rerun per run"; Specs = $specs } }
-    $nonE2e = @($FailedJobs | Where-Object { $_ -notmatch '^Playwright E2E$' })
+    # CI splits the suite into `Playwright E2E shard <k>/<n>` jobs; the `Playwright E2E` job fails when one does
+    $nonE2e = @($FailedJobs | Where-Object { $_ -notmatch '^Playwright E2E( shard \d+/\d+)?$' })
     if ($nonE2e.Count -gt 0) { return [pscustomobject]@{ Allowed = $false; Reason = "failed jobs other than Playwright E2E: $($nonE2e -join ', ')"; Specs = $specs } }
     if ($specs.Count -eq 0) { return [pscustomobject]@{ Allowed = $false; Reason = 'no failing spec found in the failed log'; Specs = $specs } }
     $other = @($specs | Where-Object { $Flaky -notcontains $_ })

@@ -11,8 +11,14 @@
 
   bash is used ONLY for this script, and with MSYS path conversion switched off (MSYS_NO_PATHCONV=1,
   MSYS2_ARG_CONV_EXCL=*): the Git Bash path-mangling trap (CLAUDE.md) otherwise rewrites the container
-  paths it hands to docker (`-w /build` became `C:/Program Files/Git/build`). Takes 3-10 minutes: start it
-  in the background.
+  paths it hands to docker (`-w /build` became `C:/Program Files/Git/build`). Takes 3-10 minutes for every
+  baseline: start it in the background.
+
+  -Specs (2026-12-03, faster gate): only these visual specs (`e2e/v2/<name>.spec.ts`, comma or space separated,
+  each must exist in the clone) are regenerated: about 1-2 minutes instead of 4-5. The other baselines stay as
+  they are, and CI's v2 Visual Regression job still compares EVERY baseline on the PR, so an unintended change
+  on another screen still fails CI. Without -Specs every baseline is regenerated (shared UI: tokens, shell,
+  components used on many screens).
 
   Docker engine (2026-12-02): the docker-host VM over SSH (DOCKER_HOST=ssh://docker-host, $script:SnapshotDockerHost
   in lib.ps1; key and known_hosts from ~\.ssh\config, readable by VeBui's reduced token). Docker Desktop on server-pc
@@ -21,7 +27,7 @@
   2 CPUs / 3 GB so the VM's services keep room.
 #>
 [CmdletBinding()]
-param([string]$Issue = 'adhoc', [string]$RepoPath = '')
+param([string]$Issue = 'adhoc', [string]$RepoPath = '', [string]$Specs = '')
 . "$PSScriptRoot\lib.ps1"
 . "$PSScriptRoot\resource-rules.ps1"   # Set-LowPriority
 Start-ScriptLog "snapshots-$Issue"
@@ -32,6 +38,12 @@ try {
     $loopRoot = (Join-Path $script:LoopHome 'clones').TrimEnd('\')
     if (-not $full.StartsWith($loopRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "refusing to run outside $loopRoot" }
     if (-not (Test-Path -LiteralPath (Join-Path $full 'node_modules\@playwright\test'))) { throw 'run test-gate.ps1 -Step install first (the script reads the installed @playwright/test version)' }
+    $specList = @("$Specs" -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_ -replace '\\', '/' } | Select-Object -Unique)
+    foreach ($sp in $specList) {
+        if ($sp -notmatch '^e2e/v2/[A-Za-z0-9._-]+\.spec\.ts$') { throw "-Specs: '$sp' is not e2e/v2/<name>.spec.ts" }
+        if (-not (Test-Path -LiteralPath (Join-Path $full $sp))) { throw "-Specs: $sp does not exist in the clone" }
+    }
+    if ($specList.Count -gt 0) { Write-Log "regenerating only: $($specList -join ', ') (CI's visual job still compares every baseline)" } else { Write-Log 'regenerating every baseline' }
     $bash = 'C:\Program Files\Git\bin\bash.exe'
     if (-not (Test-Path -LiteralPath $bash)) { throw "no $bash" }
     $savedHost = $env:DOCKER_HOST
@@ -53,7 +65,7 @@ try {
         Set-LowPriority
         $lk = Invoke-Native -File $script:NodeExe -Arguments @("$PSScriptRoot\browser-lock.mjs", 'acquire', '--what', "docker baselines #$Issue", '--owner-pid', "$PID", '--hold-min', '20', '--wait-sec', '600', '--no-memory') -AllowFail -Quiet
         if ($lk.Code -ne 0) { Write-Log "browser slot busy after 10 min, running the baselines anyway: $(@($lk.Output) | Select-Object -Last 1)" 'WARN' }
-        try { $r = Invoke-Native -File $bash -Arguments @('scripts/snapshots-linux.sh') -WorkDir $full -AllowFail -Quiet }
+        try { $r = Invoke-Native -File $bash -Arguments (@('scripts/snapshots-linux.sh') + $specList) -WorkDir $full -AllowFail -Quiet }
         finally { if ($lk.Code -eq 0) { $null = Invoke-Native -File $script:NodeExe -Arguments @("$PSScriptRoot\browser-lock.mjs", 'release', '--owner-pid', "$PID") -AllowFail -Quiet } }
     } finally {
         if ($null -eq $savedHost) { Remove-Item -LiteralPath 'env:DOCKER_HOST' -ErrorAction SilentlyContinue } else { $env:DOCKER_HOST = $savedHost }
@@ -63,7 +75,8 @@ try {
     if ($r.Code -ne 0) { throw "snapshots-linux.sh exited $($r.Code)" }
     $changed = @((Invoke-Git -Repo $full -Arguments @('status', '--porcelain', '--', 'e2e/v2') -Quiet).Output | Where-Object { $_.Trim() })
     Write-Output ("changed baselines:`n" + (($changed | ForEach-Object { "  $_" }) -join "`n"))
-    Write-Output "SNAPSHOTS PASS ($($changed.Count) baseline file(s) changed)"
+    $scopeNote = ''; if ($specList.Count -gt 0) { $scopeNote = "; regenerated only $($specList -join ', ')" }
+    Write-Output "SNAPSHOTS PASS ($($changed.Count) baseline file(s) changed$scopeNote)"
     exit 0
 } catch {
     Write-Log "$_" 'ERROR'
