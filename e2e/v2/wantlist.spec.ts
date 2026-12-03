@@ -36,6 +36,8 @@ const PRINTINGS: Record<string, Record<string, Array<[string, number | null]>>> 
     "58": [["normal", 1.5]],
   },
   swsh7: { "215": [["holo", 80]] },
+  // Not started, not chased: only its wanted card is listed.
+  swsh3: { "20": [["holo", 12.5]] },
   // Not started: only listed once it is chased.
   swsh1: {
     "1": [["normal", null]],
@@ -49,7 +51,8 @@ const GOALS_KEY = "cardlens:v1:goals:v1";
 async function seedChased(page: Page): Promise<void> {
   await page.addInitScript(([key, goals]) => localStorage.setItem(key as string, JSON.stringify(goals)), [
     GOALS_KEY,
-    { v: 1, sets: [{ setId: "swsh1", scope: "base" }], cards: [] },
+    // One wanted card from a set that is neither collected nor chased.
+    { v: 1, sets: [{ setId: "swsh1", scope: "base" }], cards: ["swsh3-20"] },
   ] as const);
 }
 
@@ -129,6 +132,28 @@ test.describe("want list", () => {
     await expect(page.getByTestId("want-headline")).toHaveText(HEADLINE);
   });
 
+  test("Want on a card lists it under Wanted cards, and tapping again removes it", async ({ page }) => {
+    await seedWantList(page);
+    await openV2(page, "/card/swsh3-20");
+    const want = page.getByRole("button", { name: "+ Want" });
+    const box = await want.boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    await want.click();
+    const wanted = page.getByRole("button", { name: "✓ Wanted" });
+    expect(await wanted.boundingBox()).toEqual(box);
+
+    // The full v2 URL: a bare "#/..." resolves against the base URL and drops `?v=2`.
+    await page.goto("/?v=2#/wantlist");
+    const row = page.getByRole("main").locator('a[href="#/card/swsh3-20"]');
+    await expect(row).toContainText("$12.50");
+
+    await row.click();
+    await page.getByRole("button", { name: "✓ Wanted" }).click();
+    await page.goto("/?v=2#/wantlist");
+    await expect(page.getByTestId("want-headline")).toHaveText(HEADLINE);
+    await expect(page.getByRole("heading", { name: "Wanted cards" })).toHaveCount(0);
+  });
+
   test("a row opens the card", async ({ page }) => {
     await seedWantList(page);
     await openV2(page, "/wantlist");
@@ -155,6 +180,7 @@ test.describe("want list @visual", () => {
       "To finish: 5 cards missing across 3 sets, 3 priced, about $378.42, 2 unpriced",
     );
     await expect(page.getByRole("link", { name: /Champion's Path/ })).toContainText("0 of 2 cards");
+    await expect(page.getByRole("main").locator('a[href="#/card/swsh3-20"]')).toContainText("$12.50");
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);
     await expect(page).toHaveScreenshot("wantlist-chased.png", { fullPage: true });

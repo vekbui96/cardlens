@@ -25,6 +25,7 @@ import {
   UNPRICED,
 } from "../../primitives/index.ts";
 import { printingsOf } from "./printings.ts";
+import { WantCardToggle } from "./WantCardToggle.tsx";
 import {
   neighbours,
   readBrowseList,
@@ -302,6 +303,7 @@ function CardDetailsBody({ cardId, summary }: CardDetailsScreenProps) {
             <Chip onPress={() => toggleFavorite(card)} pressed={favorited}>
               {favorited ? "★ Favourite" : "☆ Favourite"}
             </Chip>
+            <WantCardToggle cardId={cardId} />
             <Chip onPress={() => openResults(card.name)}>More cards named {card.name}</Chip>
           </Row>
         </Stack>
