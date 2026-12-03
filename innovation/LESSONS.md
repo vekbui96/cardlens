@@ -19,6 +19,8 @@ protected, so Ve merges it.
 
 ## Lessons
 
+- 2026-12-03 [tools] The guard reads a progress -Detail that names a .ps1 script as a script call and blocks it: describe the step in words.
+- 2026-12-03 [tools] A standalone Start-Sleep 120 can be refused by the tool harness: a background deploy sends a completion notice, so wait for that.
 - 2026-12-03 [ci] Playwright E2E runs in 3 shards and its required result appears only after all finish: a slow shard makes wait-ci.ps1 refuse it as missing.
 - 2026-12-03 [tests] update-snapshots.ps1 -Specs needs the full path e2e/v2/<name>.spec.ts; a bare screen name fails at once.
 - 2026-12-03 [docker] Docker Desktop is gone from server-pc: visual baselines run on the docker-host VM through DOCKER_HOST=ssh://docker-host (update-snapshots.ps1 sets it).
