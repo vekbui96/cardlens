@@ -37,7 +37,7 @@ Most of this was learned the hard way; the numbers and incident stories live in 
 ## Deploying (details: `docs/server-ops.md`)
 
 - Frontend (Pages): `gh workflow run "deploy-pages.yml" --repo vekbui96/cardlens`.
-- Server (when `server/` or shared `src/` files in `tsconfig.node.json` changed — deploy BOTH): `ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens fetch origin main --quiet; git -C D:\services\cardlens reset --hard origin/main --quiet; Restart-Service cardlens\""`
+- Server (when `server/` or shared `src/` files in `tsconfig.node.json` changed — deploy BOTH): `ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens fetch origin main --quiet; git -C D:\services\cardlens reset --hard origin/main --quiet; Restart-Service cardlens; Get-Service cardlens-public -ErrorAction SilentlyContinue | Where-Object StartType -ne Disabled | Restart-Service\""`
 - **Pages stuck?** `deploy-pages.yml` uses `concurrency: pages, cancel-in-progress: false`, so one run stuck in `waiting` blocks all later runs. Check first, cancel the oldest: `gh api "repos/vekbui96/cardlens/actions/runs?per_page=30" --jq '.workflow_runs[] | select(.status!="completed") | {id,name,status,created_at}'`
 - **New npm dependency** = a step BEFORE the restart; `npm` is not callable over SSH (PowerShell blocks `npm.ps1`). Use `ssh server-pc "cd /d D:\services\cardlens && npm.cmd install --no-audit --no-fund"`, then restart.
 - **Never `--omit=dev`** — the service runs via `tsx`, a devDependency.

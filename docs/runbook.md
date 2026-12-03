@@ -82,7 +82,7 @@ Get-ChildItem D:\services\backups -File | Sort-Object LastWriteTime -Descending 
 # 3. put a good copy back (check it parses first), then restart
 Get-Content -Raw <good-copy> | ConvertFrom-Json | Out-Null
 Copy-Item <good-copy> D:\services\data\collection.json
-Restart-Service cardlens
+Restart-Service cardlens; Get-Service cardlens-public -ErrorAction SilentlyContinue | Where-Object StartType -ne Disabled | Restart-Service
 ```
 
 Devices re-push only rows stamped after their watermark, so rows written
@@ -142,7 +142,7 @@ and the integrations. Changing one of those is a server change even though it
 lives under `src/`.
 
 ```bash
-ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens pull --ff-only origin main; Restart-Service cardlens\""
+ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens pull --ff-only origin main; Restart-Service cardlens; Get-Service cardlens-public -ErrorAction SilentlyContinue | Where-Object StartType -ne Disabled | Restart-Service\""
 ```
 
 The server has been silently stale before — running validation that rejected
@@ -195,9 +195,35 @@ why.
 |                     | port | how                | notes                                          |
 | ------------------- | ---- | ------------------ | ---------------------------------------------- |
 | `solid-website-api` | 8080 | NSSM service       | funnel `:443`                                  |
-| `cardlens`          | 8787 | NSSM service       | funnel `:8443`                                 |
+| `cardlens`          | 8787 | NSSM service       | funnel `:8443` (owner prefixes, see below)     |
+| `cardlens-public`   | 8789 | NSSM service       | funnel `:8443` `/` (once option C is applied)  |
 | `recognition`       | 8200 | NSSM service       | **loopback only**, fronted at `/api/recognize` |
 | target stock bot    | 8788 | **scheduled task** | loopback; needs the interactive desktop        |
+
+### Two processes behind one origin (option C)
+
+Once `D:\projects\plans\2026-12-02-server-architecture\phase3\cardlens-option-c.ps1 -Apply`
+has run (design: `cardlens-split.md` in the same folder), the server is two NSSM services
+on the same checkout:
+
+- `cardlens`: `CARDLENS_ROLE=owner`, 8787, every token, the only writer of `cardlens.db`.
+- `cardlens-public`: `CARDLENS_ROLE=public`, 8789, no tokens, `cardlens.db` read-only, runs as
+  `NT SERVICE\cardlens-public`. Logs in `D:\services\cardlens-public\logs`.
+- Funnel `:8443` sends the eight `OWNER_PATH_PREFIXES` (`server/roles.ts`) to
+  `http://127.0.0.1:8787<prefix>` (the target repeats the prefix, because `--set-path` strips it),
+  and everything else (`/`) to 8789. Changing that list in code needs the Funnel mounts changed too.
+
+Rules that follow:
+
+- **Restart the owner first, then public.** Only the owner migrates; public refuses a schema older
+  than its code. The deploy commands here do both, in order, and skip public when it is absent or
+  Disabled.
+- `/api/health` through Funnel is public's (`"role":"public"`); an owner path through Funnel
+  without a token is 401, and the same path on 8789 is 404 even with the token.
+- Catalog, printings, sealed and the relay live on 8789 only; 8787 answers 404 for them.
+- Back to one process: `cardlens-option-c.ps1 -Rollback` (role `all`, Funnel single mount,
+  `cardlens-public` stopped and Disabled). Key after-check for the public service:
+  `scripts\check-key-acl.ps1 -Service cardlens-public -HealthUrl http://127.0.0.1:8789/api/health -ReaderAccounts "NT SERVICE\cardlens-public"`.
 
 **Tailscale Funnel only permits 443, 8443 and 10000**, and two are spent.
 Anything new is a loopback service that `cardlens` fronts — the pattern

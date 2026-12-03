@@ -88,7 +88,7 @@ devDependency, so a production-only install deletes the thing that runs it.
 Then restart:
 
 ```bash
-ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens fetch origin main --quiet; git -C D:\services\cardlens reset --hard origin/main --quiet; Write-Host (git -C D:\services\cardlens rev-parse --short HEAD); Restart-Service cardlens; Start-Sleep -Seconds 8; (Get-Service cardlens).Status\""
+ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens fetch origin main --quiet; git -C D:\services\cardlens reset --hard origin/main --quiet; Write-Host (git -C D:\services\cardlens rev-parse --short HEAD); Restart-Service cardlens; Get-Service cardlens-public -ErrorAction SilentlyContinue | Where-Object StartType -ne Disabled | Restart-Service; Start-Sleep -Seconds 8; Get-Service cardlens,cardlens-public -ErrorAction SilentlyContinue | Format-Table Name,Status\""
 ```
 
 A status of `Paused` or `Stopped` rather than `Running` is almost always a
