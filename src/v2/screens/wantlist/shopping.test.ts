@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   budgetLine,
   buildShopping,
+  filterSingles,
   parseBudget,
   pickedTotal,
   shoppingText,
@@ -24,6 +25,33 @@ const list = buildShopping([
   entry("a", 99),
   entry("d", 2.2),
 ]);
+
+describe("filtering single wanted cards", () => {
+  const singles: ShoppingEntry[] = [
+    { ...entry("base1-4", 300, "Charizard"), rarity: "Rare Holo" },
+    { ...entry("swsh3-20", 12.5, "Charizard VMAX"), rarity: "Rare" },
+    entry("base1-9", 5, "Unknown rarity"),
+  ];
+  const ids = (list: ShoppingEntry[]) => list.map((e) => e.cardId);
+
+  it("keeps everything with no filter", () => {
+    expect(filterSingles(singles, { setId: null, rarities: [] })).toEqual(singles);
+  });
+
+  it("drops a single from another set from the list, the total and the copied text", () => {
+    const shown = buildShopping(filterSingles(singles, { setId: "base1", rarities: [] }));
+    expect(ids(shown.priced)).toEqual(["base1-4", "base1-9"]);
+    expect(shown.total).toBe(305);
+    expect(shoppingText(shown, new Set(), null)).not.toContain("Charizard VMAX");
+  });
+
+  it("drops a single of another or unknown rarity", () => {
+    const shown = buildShopping(filterSingles(singles, { setId: null, rarities: ["Rare Holo"] }));
+    expect(ids(shown.priced)).toEqual(["base1-4"]);
+    expect(shown.total).toBe(300);
+    expect(shoppingText(shown, new Set(), null)).not.toContain("Unknown rarity");
+  });
+});
 
 describe("shopping list", () => {
   it("sorts by price high to low, counts a repeated card once and keeps unpriced apart", () => {
