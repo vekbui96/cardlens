@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CollectionStore } from "./collectionStore.ts";
-import { MIGRATIONS, openStoreDb } from "./sqlite.ts";
+import { denyWrites, MIGRATIONS, openStoreDb } from "./sqlite.ts";
 import { StoreUnavailableError } from "./storeFile.ts";
 import { defaultStoreFactory, storeBackend, type StorePaths } from "./stores.ts";
 
@@ -103,4 +103,75 @@ describe("defaultStoreFactory", () => {
     c.merge([{ cardId: "sv1-1", setId: "sv1", finish: "normal", at: 1_790_000_000_000 }]);
     expect(existsSync(paths.collection)).toBe(false);
   });
+});
+
+describe("read-only stores (the public role)", () => {
+  /** setAuthorizer arrived in Node 24; CI's unit job runs Node 22, the box and the image run 24. */
+  const probe = openStoreDb(":memory:", { create: true });
+  const hasAuthorizer = probe.ok && denyWrites(probe.db);
+  if (probe.ok) probe.db.close();
+
+  function seeded(): void {
+    const created = openStoreDb(paths.db, { create: true });
+    if (!created.ok) throw new Error(created.reason);
+    created.db.close();
+    defaultStoreFactory(
+      paths,
+      "sqlite",
+    )("collection").merge([{ cardId: "sv1-1", setId: "sv1", finish: "normal", at: 1_790_000_000_000 }]);
+  }
+
+  it("needs the sqlite backend", () => {
+    expect(() => defaultStoreFactory(paths, "json", { readOnly: true })).toThrow(/sqlite/);
+  });
+
+  it("reads what the writer committed, and a write throws without touching the database", () => {
+    seeded();
+    const writer = defaultStoreFactory(paths, "sqlite");
+    const reader = defaultStoreFactory(paths, "sqlite", { readOnly: true });
+    const ro = reader("collection");
+    expect(ro.all().map((r) => r.cardId)).toEqual(["sv1-1"]);
+    expect(() =>
+      ro.merge([{ cardId: "sv1-9", setId: "sv1", finish: "normal", at: 1_790_000_000_001 }]),
+    ).toThrow();
+    expect(() => reader("shares").createOrReuse("sv1", "Scarlet & Violet")).toThrow();
+    expect(
+      writer("collection")
+        .all()
+        .map((r) => r.cardId),
+    ).toEqual(["sv1-1"]);
+    expect(writer("shares").live()).toEqual([]);
+    // The writer's next commit reaches the reader without a restart.
+    writer("collection").merge([{ cardId: "sv1-2", setId: "sv1", finish: "normal", at: 1_790_000_000_002 }]);
+    expect(ro.since(1_790_000_000_001).map((r) => r.cardId)).toEqual(["sv1-2"]);
+  });
+
+  it("refuses a database the code has not migrated, rather than migrating it", () => {
+    const created = openStoreDb(paths.db, { create: true });
+    if (!created.ok) throw new Error(created.reason);
+    created.db.exec("PRAGMA user_version = 0");
+    created.db.close();
+    const reader = defaultStoreFactory(paths, "sqlite", { readOnly: true });
+    expect(reader("collection").unavailableReason).toMatch(/not migrated/);
+  });
+
+  it.skipIf(!hasAuthorizer)(
+    "the authorizer refuses writes, ATTACH and pragma changes, and allows reads",
+    () => {
+      seeded();
+      const handle = openStoreDb(paths.db, { readOnly: true, denyWrites: true });
+      if (!handle.ok) throw new Error(handle.reason);
+      try {
+        expect(handle.db.prepare("SELECT count(*) AS n FROM collection").get()).toMatchObject({ n: 1 });
+        expect(handle.db.prepare("PRAGMA data_version").get()).toBeTruthy();
+        expect(() => handle.db.exec("DELETE FROM collection")).toThrow(/not authorized/);
+        expect(() => handle.db.exec("PRAGMA user_version = 7")).toThrow(/not authorized/);
+        expect(() => handle.db.exec(`ATTACH '${join(dir, "x.db").replace(/'/g, "''")}' AS x`)).toThrow(
+          /not authorized/,
+        );
+      } finally {
+        handle.db.close();
+      }
+    },
+  );
 });

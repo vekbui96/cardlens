@@ -74,6 +74,24 @@ export function originAllowed(origin: string | undefined, policy: CorsPolicy): b
 export const TRUST_PROXY = "loopback";
 
 /**
+ * `trust proxy` for this process: TRUST_PROXY (loopback) unless `TRUSTED_PROXIES` names the
+ * proxy, e.g. `loopback,172.30.0.10` for a container behind Caddy on the edge network, where
+ * the peer is Caddy's address and loopback alone would put every client in one rate-limit
+ * bucket. Comma-separated, in Express's own syntax (addresses, CIDRs, loopback/linklocal/
+ * uniquelocal). Never `true`: see TRUST_PROXY.
+ */
+export function trustProxy(env: NodeJS.ProcessEnv): string {
+  const list = (env.TRUSTED_PROXIES ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (list.some((s) => s.toLowerCase() === "true" || s === "*")) {
+    throw new Error("TRUSTED_PROXIES must name proxies; trusting every peer lets a client pick its own IP");
+  }
+  return list.length > 0 ? list.join(",") : TRUST_PROXY;
+}
+
+/**
  * Bearer token check in constant time. Both sides are hashed first so the
  * comparison is over equal-length buffers and leaks neither the token's
  * content nor its length. An empty expected token never matches (the routes

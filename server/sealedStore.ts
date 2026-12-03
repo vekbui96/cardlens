@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { writeFileAtomic } from "./storeFile.ts";
+import { cacheTempPath, writeFileAtomic } from "./storeFile.ts";
 import { classifySealed, normalizeSetName, type SealedPrice, type SetSealed } from "../src/models/sealed.ts";
 
 const BASE = "https://tcgcsv.com/tcgplayer";
@@ -60,7 +60,7 @@ export class SealedStore {
   private write(setId: string, entry: CacheEntry): void {
     // Temp → fsync → rename: a cut-off write must not leave half an entry.
     try {
-      writeFileAtomic(this.file(setId), JSON.stringify(entry));
+      writeFileAtomic(this.file(setId), JSON.stringify(entry), cacheTempPath(this.file(setId)));
     } catch (err) {
       // A cache that cannot be written is slow, not broken.
       console.warn(`[cardlens] could not persist sealed for ${setId}:`, err);

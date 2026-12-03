@@ -1,0 +1,147 @@
+# CardLens companion server as a compose stack: plan 2026-12-02 §6.2, cardlens step 2.
+# ONE image, two services, one database:
+#   public  CARDLENS_ROLE=public  PUBLIC BFF: health, catalog proxy, set information, printings,
+#           sealed, companion relay, share pages, binder art by id, metrics summary. Reached only
+#           through Caddy on the shared `edge` network (upstream `cardlens-public:8787`); NO host
+#           ports. Opens cardlens.db read-only with an authorizer that refuses writes, and holds
+#           no owner token.
+#   owner   CARDLENS_ROLE=owner   PRIVATE BFF: the token routes (collection and binder sync,
+#           shares, metrics writes, scan, photo identify, Target relay). The only writer of
+#           cardlens.db. Published on one host port bound to CARDLENS_OWNER_BIND, which
+#           `tailscale serve` (or, under exposure option C, the Funnel/Caddy path routes) targets.
+# Exposure is Ve's decision (plans/2026-12-02-server-architecture/phase3/cardlens-split.md §6);
+# this file is the same for every option except where the owner port is published.
+#
+# Deploy by tag:   TAG=<git sha> docker compose -f deploy/compose.yaml up -d --wait
+# Not live: production is the NSSM service on server-pc in role `all`. RUNBOOK.md has the cutover.
+name: cardlens
+
+x-app: &app
+  image: ghcr.io/vekbui96/cardlens:${TAG:-latest}
+  restart: unless-stopped
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp # nothing writes here today; kept so a read-only root never surprises
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  healthcheck:
+    test:
+      [
+        "CMD",
+        "node",
+        "-e",
+        "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+      ]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 15s
+  # node closes the listener on SIGTERM and exits within 3 s (server/index.ts).
+  stop_grace_period: 10s
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+# The container layout, repeated in `environment` (which wins over env_file), so the stack holds
+# even if a Windows-style env file with D:/ paths is copied in.
+x-layout: &layout
+  NODE_ENV: production
+  HOST: 0.0.0.0
+  PORT: "8787"
+  CARDLENS_STORE: sqlite
+  CARDLENS_DB: /data/cardlens.db
+  COLLECTION_FILE: /data/collection.json
+  BINDERS_FILE: /data/binders.json
+  SHARES_FILE: /data/shares.json
+  BINDER_IMAGES_DIR: /data/binder-images
+  PRINTINGS_DIR: /cache/printings
+  SEALED_DIR: /cache/sealed
+  CATALOG_PRICES_DIR: /cache/catalog-prices
+
+services:
+  public:
+    <<: *app
+    # Public config only (POKEMONTCG_API_KEY, ALLOWED_ORIGINS, TRUSTED_PROXIES). Never the owner's
+    # tokens: this process has no route that reads them. Names: deploy/.env.example.
+    env_file: /srv/secrets/cardlens-public.env
+    environment:
+      <<: *layout
+      CARDLENS_ROLE: public
+      VALUE_HISTORY_JOB: "off" # the job writes; it runs on the owner (and is off here anyway)
+    volumes:
+      # Read-write at the filesystem level on purpose: a SQLite reader of a WAL database needs
+      # the -shm file (and creates it if the owner has not). Writes are refused by SQLite itself
+      # (read-only open + authorizer). Binder art is read by id; the owner writes and sweeps it.
+      - data:/data
+      # Rebuildable catalog caches, shared with the owner. Writes are temp + rename with a
+      # per-process temp name (server/storeFile.ts cacheTempPath), so two writers are safe.
+      - cache:/cache
+    expose: ["8787"]
+    networks:
+      edge:
+        aliases: [cardlens-public] # Caddy's upstream; `public` alone would clash across stacks
+      internal: {}
+    # NSSM node working set on server-pc: ~45 MB for the server (2026-12-02); the public half
+    # holds the collection only for share pages. x2 and headroom for the catalog caches.
+    mem_limit: 256m
+
+  owner:
+    <<: *app
+    # Owner config and secrets (COLLECTION_TOKEN, TARGET_TOKEN, TARGET_BOT_TOKEN, MAULT_*,
+    # POKEMONTCG_API_KEY, ALLOWED_ORIGINS, TARGET_BOT_URL, MAULT_URL). Mode 600.
+    env_file: /srv/secrets/cardlens-owner.env
+    environment:
+      <<: *layout
+      CARDLENS_ROLE: owner
+      CARD_INDEX_DIR: /index
+      RECOGNITION_URL: http://recognition:8200
+    volumes:
+      - data:/data
+      - cache:/cache
+      # The card index (CardLens builds it; Mault answers are checked against it). Read-only.
+      - type: bind
+        source: ${CARD_INDEX_HOST_DIR:-/srv/data/cardlens/card-index}
+        target: /index
+        read_only: true
+        bind:
+          create_host_path: true
+    ports:
+      # Private BFF: one host port, on the address the private ingress targets (the VM's own
+      # address for `tailscale serve`; 127.0.0.1 when the ingress runs on the same host).
+      - "${CARDLENS_OWNER_BIND:-127.0.0.1}:${CARDLENS_OWNER_PORT:-8789}:8787"
+    networks:
+      internal: {}
+      # recognition's own stack (vekbui96/recognition deploy/compose.yaml) owns this network:
+      # internal: true, no ports, reachable here as http://recognition:8200 and from nowhere else.
+      recognition: {}
+      # Outbound for the owner: pokemontcg.io / TCGdex (the value-history job), Mault, the
+      # Target bot. `internal` and `recognition` have no route out.
+      egress: {}
+    mem_limit: 256m
+
+networks:
+  # Shared with Caddy/cloudflared (homelab stacks/edge). The public half's outbound (catalog
+  # proxy to pokemontcg.io, TCGdex, tcgcsv) also leaves through it.
+  edge:
+    external: true
+  # This app's private network: public <-> owner never talk to each other directly (they share
+  # only the database), so nothing needs it today; kept per plan §6.2.
+  internal:
+    internal: true
+  recognition:
+    external: true
+    name: recognition_internal
+  egress: {}
+
+volumes:
+  # cardlens.db (+ -wal, -shm) and binder-images/: IRREPLACEABLE. One named volume on the VM's
+  # own disk, never a bind mount from Windows: SQLite WAL across two processes needs a local
+  # filesystem with working shared memory (RUNBOOK.md, "Shared database").
+  data:
+    name: cardlens-data
+  # printings/, sealed/, catalog-prices/, catalog-sets/, catalog-names/: rebuildable.
+  cache:
+    name: cardlens-cache

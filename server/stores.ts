@@ -95,7 +95,9 @@ export function jsonStores(paths: StorePaths): Stores {
 export function defaultStoreFactory(
   paths: StorePaths,
   backend: StoreBackend,
+  opts: { readOnly?: boolean } = {},
 ): <K extends keyof Stores>(name: K) => Stores[K] {
+  if (opts.readOnly && backend !== "sqlite") throw new Error("read-only stores need the sqlite backend");
   if (backend === "json") {
     const build: { [K in keyof Stores]: (refuse: string | null) => Stores[K] } = {
       collection: (refuse) => new CollectionStore(jsonFileStorage(paths.collection, collectionJson, refuse)),
@@ -107,13 +109,18 @@ export function defaultStoreFactory(
     return (name) => build[name](splitBrainReason(paths.db));
   }
   let opened: Stores | null = null;
+  const mode = opts.readOnly ? " (read-only)" : "";
   return (name) => {
     if (!opened) {
-      const db = openStoreDb(paths.db);
+      // Read-only (the public role): no migrations, no WAL/synchronous pragmas, and an
+      // authorizer that refuses every write (sqlite.ts). A store write then throws.
+      const db = opts.readOnly
+        ? openStoreDb(paths.db, { readOnly: true, denyWrites: true })
+        : openStoreDb(paths.db);
       console.log(
         db.ok
-          ? `[cardlens] stores: sqlite at ${paths.db}`
-          : `[cardlens] stores: sqlite at ${paths.db} is unusable: ${db.reason}`,
+          ? `[cardlens] stores: sqlite at ${paths.db}${mode}`
+          : `[cardlens] stores: sqlite at ${paths.db}${mode} is unusable: ${db.reason}`,
       );
       opened = sqliteStores(db);
     }

@@ -125,8 +125,13 @@ export function migrate(db: DatabaseSync): number {
  * - `quick_check` must pass, and a schema newer than this code is refused, not downgraded.
  * - `synchronous = FULL`: each commit is on disk before the route answers, the same promise
  *   the JSON stores' fsync-then-rename gives.
+ * - `readOnly` skips the migrations and the pragmas that write, and refuses a schema older than
+ *   this code; `denyWrites` (with `readOnly`) adds the authorizer below.
  */
-export function openStoreDb(path: string, opts: { create?: boolean; readOnly?: boolean } = {}): StoreDb {
+export function openStoreDb(
+  path: string,
+  opts: { create?: boolean; readOnly?: boolean; denyWrites?: boolean } = {},
+): StoreDb {
   if (path !== ":memory:" && !existsSync(path)) {
     if (!opts.create || opts.readOnly) return { ok: false, reason: "missing database file", path };
     mkdirSync(dirname(path), { recursive: true });
@@ -147,6 +152,9 @@ export function openStoreDb(path: string, opts: { create?: boolean; readOnly?: b
     }
     if (opts.readOnly) {
       if (version < MIGRATIONS.length) throw new Error(`schema version ${version} is not migrated`);
+      // The public role (stores.ts) also refuses writes in the authorizer. The operator tools
+      // open read-only without it: VACUUM INTO (the backup) is not a plain read.
+      if (opts.denyWrites) denyWrites(db);
     } else {
       migrate(db);
     }
@@ -163,6 +171,37 @@ export function openStoreDb(path: string, opts: { create?: boolean; readOnly?: b
       path,
     };
   }
+}
+
+/**
+ * SQLite authorizer action codes a read needs (sqlite3.h): PRAGMA (only without a value, so
+ * `data_version`, `user_version`, `quick_check` read but `PRAGMA x = y` is refused), READ,
+ * SELECT, TRANSACTION (BEGIN/COMMIT of a read), FUNCTION and RECURSIVE (CTEs).
+ */
+const SQLITE_PRAGMA = 19;
+const READ_ACTIONS = new Set([20, 21, 22, 31, 33]);
+
+type Authorizer = (action: number, arg1: string | null, arg2: string | null) => number;
+
+/**
+ * The public process's second lock, behind the read-only open: refuse every statement that is
+ * not a read, so a bug or a compromise in the public process cannot write the owner's data even
+ * by ATTACHing another file or changing a pragma. Returns whether it was installed:
+ * `setAuthorizer` arrived in Node 24 (server-pc and the image run 24; CI's unit job runs 22,
+ * and @types/node 22 does not declare it), so it is looked up at runtime.
+ */
+export function denyWrites(db: DatabaseSync): boolean {
+  const set: unknown = Reflect.get(db, "setAuthorizer");
+  if (typeof set !== "function") return false;
+  const SQLITE_OK = 0;
+  const SQLITE_DENY = 1;
+  const authorize: Authorizer = (action, _arg1, arg2) => {
+    if (READ_ACTIONS.has(action)) return SQLITE_OK;
+    if (action === SQLITE_PRAGMA && arg2 === null) return SQLITE_OK;
+    return SQLITE_DENY;
+  };
+  Reflect.apply(set, db, [authorize]);
+  return true;
 }
 
 /** `store_meta` read and write: where the data came from, when it was imported. */

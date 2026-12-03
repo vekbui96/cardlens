@@ -67,11 +67,20 @@ export function readArrayStore<T>(
   return { kind: "ok", rows };
 }
 
+/**
+ * The temp file for a CACHE write. Per process, because the public/owner split (server/roles.ts)
+ * can put two processes on one cache folder: with a shared `<file>.tmp`, one process could
+ * rename the other's half-written temp into place. The irreplaceable JSON stores keep
+ * `<file>.tmp`: only one process ever writes them (the split needs SQLite).
+ */
+export function cacheTempPath(filePath: string): string {
+  return `${filePath}.${process.pid}.tmp`;
+}
+
 /** Temp → fsync → rename. Throws on failure; the target is then untouched. */
-export function writeFileAtomic(filePath: string, text: string): void {
+export function writeFileAtomic(filePath: string, text: string, tmp = `${filePath}.tmp`): void {
   const dir = dirname(filePath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const tmp = `${filePath}.tmp`;
   const fd = openSync(tmp, "w");
   try {
     writeSync(fd, text);
