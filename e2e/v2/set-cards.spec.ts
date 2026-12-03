@@ -277,6 +277,11 @@ test.describe("set cards @visual", () => {
     await openV2(page, ROUTE);
     await expect(page.getByRole("heading", { name: "Page 2", level: 2 })).toBeVisible();
     await page.getByRole("button", { name: "Chase this set" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Could not save this goal");
+    await expect(page.getByRole("button", { name: "Chase this set" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
     await stabiliseForSnapshot(page);
     await expect(page).toHaveScreenshot("set-cards-goal-unsaved.png");
   });
