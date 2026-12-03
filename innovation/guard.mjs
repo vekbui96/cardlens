@@ -145,7 +145,9 @@ const SECRET = [
   [/\$env:[\w]*(key|token|secret|password|pass|origins)\b/i, "secret environment variables"],
   [/\b(Get-ChildItem|gci|dir|ls|Get-Item|gi)\s+env:/i, "environment dumps"],
   [
-    /\benv:\\?\s*$|\[(System\.)?Environment\]::GetEnvironmentVariable|\b(printenv|set)\s*$/i,
+    // printenv / set only as a whole command (start of the line or after ; | &): "\bset\s*$" also matched the end of a branch name
+    // ("git push -u origin loop/344-chase-this-set", 2026-11-30, #344 refused as an environment dump)
+    /\benv:\\?\s*$|\[(System\.)?Environment\]::GetEnvironmentVariable|(^|[;|&\n])\s*(printenv|set)\s*$/i,
     "environment dumps",
   ],
   [/gh(\.exe)?["']?\s+auth\b/i, "gh auth"],
@@ -204,6 +206,13 @@ const PROTECTED = [
   /^server\/targetbot\.ts$/,
   /^server\/collectionstore\.ts$/,
   /^server\/binderstore\.ts$/,
+  /^server\/sqlite\.ts$/,
+  /^server\/storetransfer\.ts$/,
+  /^server\/storestorage\.ts$/,
+  /^server\/stores\.ts$/,
+  /^server\/tools\//,
+  /^server\/roles\.ts$/,
+  /^server\/security\.ts$/,
   /^scripts\/build-card-index\.mjs$/,
   /^playwright\.config\.ts$/,
   /^render\.yaml$/,

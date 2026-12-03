@@ -11,14 +11,16 @@
 #
 #   bash scripts/snapshots-linux.sh
 #
-# It needs Docker. The image is the official Playwright one, pinned to the
-# version in package-lock — a mismatched browser build produces diffs that look
-# like real regressions and are not.
+# It needs Docker: any engine the docker CLI reaches, local (Docker Desktop) or
+# remote (DOCKER_HOST=ssh://docker-host, the server-pc VM the innovation loop
+# uses since Docker Desktop was retired there, 2026-12-02). The image is the
+# official Playwright one, pinned to the version in package-lock -- a mismatched
+# browser build produces diffs that look like real regressions and are not.
 #
-# The repo is COPIED into the container rather than mounted for writing, so the
-# host's Windows-built node_modules is never touched by a Linux `npm ci`. Only
-# the generated PNGs come back.
-set -euo pipefail
+# Nothing is bind-mounted, so a remote engine works: the repo is streamed into
+# a created container with `docker cp` (without node_modules, so the host's
+# Windows-built node_modules is never touched by a Linux `npm ci`), and only the
+# generated PNGs are copied back out the same way.set -euo pipefail
 
 # MUST match the `container.image` of the `visual` job in
 # .github/workflows/ci.yml. That job is what these baselines are compared
@@ -38,24 +40,19 @@ if [[ "$IMAGE" != *"v${INSTALLED}-"* ]]; then
   echo "         Update the tag here AND in .github/workflows/ci.yml." >&2
 fi
 
-echo "==> image: $IMAGE"
+# Git Bash on Windows rewrites "<container>:/path" arguments into Windows paths
+# (CLAUDE.md, the MSYS trap): off for this script.
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+
+echo "==> image: $IMAGE (engine: ${DOCKER_HOST:-docker context $(docker context show 2>/dev/null || echo default)})"
 docker pull -q "$IMAGE"
 
 mkdir -p "$OUT"
 
-docker run --rm \
-  -v "$(pwd)":/host:ro \
-  -v "$(pwd)/$OUT":/out \
-  -w /build \
-  "$IMAGE" \
+# Capped so a run on the shared docker-host VM leaves room for the services
+# that live there.
+cid="$(docker create --cpus "${SNAPSHOT_CPUS:-2}" --memory "${SNAPSHOT_MEMORY:-3g}" -w /build "$IMAGE" \
   bash -eu -c '
-    # Without .claude/worktrees too: those are whole checkouts of this repo,
-    # node_modules and all, and tarring them into the container turns a 30MB
-    # copy into gigabytes of somebody else'"'"'s branch.
-    echo "==> copying repo (without node_modules)"
-    mkdir -p /build
-    tar -C /host --exclude=./node_modules --exclude=./dist --exclude=./.git --exclude=./.claude/worktrees -cf - . | tar -C /build -xf -
-
     echo "==> installing"
     npm ci --no-audit --no-fund --silent
 
@@ -64,7 +61,8 @@ docker run --rm \
     # specs" rather than two that drift.
     npm run snapshots --silent
 
-    echo "==> exporting linux baselines"
+    echo "==> collecting linux baselines"
+    mkdir -p /out
     found=0
     for dir in /build/e2e/v2/*-snapshots; do
       [ -d "$dir" ] || continue
@@ -74,8 +72,20 @@ docker run --rm \
       cp -v "$dir"/*-linux.png "/out/$name/"
       found=1
     done
-    [ "$found" = 1 ] || { echo "no -linux.png produced — did the specs run?" >&2; exit 1; }
-  '
+    [ "$found" = 1 ] || { echo "no -linux.png produced -- did the specs run?" >&2; exit 1; }
+  ')"
+trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
 
+# Without .claude/worktrees too: those are whole checkouts of this repo,
+# node_modules and all, and copying them in turns a 30MB copy into gigabytes of
+# somebody else's branch. The archive's "." becomes /build in the container.
+echo "==> copying repo (without node_modules) into the container"
+tar --exclude=./node_modules --exclude=./dist --exclude=./.git --exclude=./.claude/worktrees \
+  --transform 's,^\.,build,' -cf - . | docker cp - "$cid:/"
+
+docker start -a "$cid"
+
+echo "==> exporting linux baselines"
+docker cp "$cid:/out/." "$OUT/"
 echo "==> done. Linux baselines:"
 ls -1 "$OUT"/*-snapshots/*-linux.png | sed 's/^/    /'
