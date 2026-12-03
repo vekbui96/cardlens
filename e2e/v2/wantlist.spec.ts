@@ -187,6 +187,28 @@ test.describe("want list", () => {
     expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   });
 
+  test("a ticked card that the Set filter hides stays picked", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    const main = page.getByRole("main");
+    await expect(main.getByRole("checkbox")).toHaveCount(4);
+    await page.getByLabel("Shopping budget (USD)").fill("350");
+    const charizard = main.getByRole("checkbox", { name: /\$300\.00/ });
+    await charizard.check();
+
+    await main.getByLabel("Set").selectOption("sv3");
+    await expect(main.getByRole("checkbox")).toHaveCount(1);
+    await expect(page.getByTestId("shopping-total")).toHaveText("Picked: 1 card, $300.00");
+    await expect(page.getByTestId("shopping-budget")).toHaveText("$50.00 left of $350.00");
+    await expect(main.getByText("1 picked hidden by filters")).toBeVisible();
+
+    await main.getByRole("button", { name: "Clear filters" }).click();
+    await expect(main.getByText(/picked hidden by filters/)).toHaveCount(0);
+    await expect(charizard).toBeChecked();
+  });
+
   test("a row opens the card", async ({ page }) => {
     await seedWantList(page);
     await openV2(page, "/wantlist");
@@ -252,6 +274,7 @@ test.describe("want list @visual", () => {
     await page.getByRole("main").getByLabel("Set").selectOption("sv3");
     await expect(page.getByRole("main")).toContainText("$58.42 in all");
     await expect(page.getByRole("button", { name: "Copy shopping list" })).toBeVisible();
+    await expect(page.getByRole("main")).toContainText("1 picked hidden by filters");
     await page.getByLabel("Shopping budget (USD)").blur();
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);

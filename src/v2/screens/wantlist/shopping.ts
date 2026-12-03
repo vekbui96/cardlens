@@ -66,6 +66,12 @@ export function pickedTotal(
   return { count: chosen.length, total: sum(chosen) };
 }
 
+/** How many ticked cards the filters leave off `shown`; `all` is the list before filtering. */
+export function hiddenPicks(shown: ShoppingList, all: ShoppingList, picked: ReadonlySet<string>): number {
+  const listed = new Set(shown.priced.map((e) => e.cardId));
+  return all.priced.filter((e) => picked.has(e.cardId) && !listed.has(e.cardId)).length;
+}
+
 /** A typed USD amount ("150", "$1,000.50"), or null when it is not one. */
 export function parseBudget(typed: string): number | null {
   const text = typed
@@ -92,6 +98,8 @@ export function shoppingText(
   picked: ReadonlySet<string>,
   budget: number | null,
   notLoaded: readonly string[] = [],
+  /** The list before filtering: a pick a filter hides still counts. */
+  all: ShoppingList = list,
 ): string {
   const blocks: string[] = ["Shopping list"];
   if (list.priced.length > 0) blocks.push(list.priced.map(line).join("\n"));
@@ -103,9 +111,11 @@ export function shoppingText(
   const summary = [
     `Total: ${amount(list.total)} for ${plural(list.priced.length, "priced card", "priced cards")}`,
   ];
-  const chosen = pickedTotal(list, picked);
+  const chosen = pickedTotal(all, picked);
   if (chosen.count > 0) {
-    summary.push(`Picked: ${plural(chosen.count, "card", "cards")}, ${amount(chosen.total)}`);
+    const hidden = hiddenPicks(list, all, picked);
+    const note = hidden > 0 ? ` (${hidden} hidden by filters)` : "";
+    summary.push(`Picked: ${plural(chosen.count, "card", "cards")}, ${amount(chosen.total)}${note}`);
   }
   if (budget !== null) summary.push(`Budget: ${budgetLine(budget, chosen.total)}`);
   blocks.push(summary.join("\n"));

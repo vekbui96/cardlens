@@ -64,6 +64,15 @@ describe("shopping list", () => {
     expect(pickedTotal(list, new Set(["a", "d", "b"]))).toEqual({ count: 2, total: 3.3 });
   });
 
+  it("keeps a pick a filter hides in the copied total, as on screen", () => {
+    const shown = buildShopping([entry("d", 2.2)]);
+    // "gone" is ticked but listed nowhere any more: it counts for nothing.
+    const text = shoppingText(shown, new Set(["c", "d", "gone"]), 25, [], list);
+    expect(text).toContain("Total: $2.20 for 1 priced card");
+    expect(text).toContain("Picked: 2 cards, $22.20 (1 hidden by filters)");
+    expect(text).toContain("Budget: $2.80 left of $25.00");
+  });
+
   it("says what is left of a budget, or how far over", () => {
     expect(budgetLine(30, 20)).toBe("$10.00 left of $30.00");
     expect(budgetLine(15, 20)).toBe("$5.00 over the $15.00 budget");
