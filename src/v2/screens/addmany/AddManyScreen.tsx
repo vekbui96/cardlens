@@ -268,7 +268,11 @@ export function AddManyScreen() {
 
       {showPreview ? (
         <Stack gap={4}>
-          <p className={styles.headline} data-testid="addmany-summary">
+          <p
+            className={styles.headline}
+            data-testid="addmany-summary"
+            data-repeats={parsed.duplicates.length}
+          >
             {summarisePreview(matchedEntries, toAdd, notRecognised.length)}
             {parsed.duplicates.length > 0
               ? ` · ${plural(parsed.duplicates.length, "card appears", "cards appear")} more than once (${parsed.duplicates.join(", ")})`

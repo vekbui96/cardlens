@@ -1,4 +1,4 @@
-import type { Finish } from "./finishes.ts";
+import { finishLabel, type Finish } from "./finishes.ts";
 
 /**
  * Pure parser for a pasted card list, one card per line:
@@ -33,7 +33,10 @@ export type CardListLine = ParsedCardLine | BadCardLine;
 
 export interface ParsedCardList {
   lines: CardListLine[];
-  /** `SET NUMBER` pairs that appear on more than one line (the lines are kept as typed). */
+  /**
+   * `SET NUMBER`, plus the printing's label when one was named, for each card and
+   * printing on more than one line (the lines are kept as typed).
+   */
   duplicates: string[];
 }
 
@@ -112,7 +115,9 @@ export function parseCardList(text: string): ParsedCardList {
     }
 
     const code = setCode.toUpperCase();
-    const key = `${code} ${number.toUpperCase()}`;
+    // Two printings of one card are two things to add, so the printing is part of the repeat.
+    const card = `${code} ${number.toUpperCase()}`;
+    const key = finish ? `${card} ${finishLabel(finish)}` : card;
     seen.set(key, (seen.get(key) ?? 0) + 1);
     lines.push({
       ok: true,

@@ -46,4 +46,13 @@ describe("parseCardList", () => {
     expect(parsed.lines).toHaveLength(3);
     expect(parsed.duplicates).toEqual(["SV3 125"]);
   });
+
+  it("does not report different printings of one card as a repeat", () => {
+    expect(parseCardList("SV3 125 holo\nSV3 125 reverse:pokeball\nSV3 125").duplicates).toEqual([]);
+  });
+
+  it("names the printing when the repeated lines name one", () => {
+    const parsed = parseCardList("SV3 125 holo\nsv3 125 holo x2\nSV3 125 reverse:pokeball");
+    expect(parsed.duplicates).toEqual(["SV3 125 Holofoil"]);
+  });
 });
