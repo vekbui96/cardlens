@@ -1,15 +1,5 @@
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  writeSync,
-} from "node:fs";
-import { dirname } from "node:path";
 import { Router, type RequestHandler } from "express";
+import { jsonFileStorage, type JsonCodec, type StoreStorage, type TableCodec } from "./storeStorage.ts";
 import { isMetricEvent, utcDay, type MetricEvent } from "../src/models/metricsEvents.ts";
 
 /**
@@ -108,56 +98,86 @@ function addInto(a: DayCounts, b: DayCounts): void {
   for (const [name, n] of Object.entries(b) as [MetricEvent, number][]) a[name] = (a[name] ?? 0) + n;
 }
 
+/**
+ * The stored days, read leniently: an unknown event, a bad count or a bad day is
+ * skipped alone, and a file with no `days` object is empty. Shared by the JSON
+ * file and the SQLite table so both keep exactly the same counts.
+ */
+export function parseMetricsDays(raw: unknown): MetricsDays {
+  const out: MetricsDays = {};
+  const days = (raw as { days?: unknown } | null)?.days;
+  if (typeof days !== "object" || days === null) return out;
+  for (const [day, counts] of Object.entries(days as Record<string, unknown>)) {
+    if (!isDay(day) || typeof counts !== "object" || counts === null) continue;
+    const bucket: DayCounts = {};
+    for (const [name, n] of Object.entries(counts as Record<string, unknown>)) {
+      if (isMetricEvent(name) && typeof n === "number" && Number.isFinite(n) && n > 0) bucket[name] = n;
+    }
+    out[day] = bucket;
+  }
+  return out;
+}
+
+/** metrics.json, exactly as it has always been read and written. */
+export const metricsJson: JsonCodec<MetricsDays> = {
+  parse: (raw) => ({ kind: "ok", value: parseMetricsDays(raw) }),
+  serialize: (days) => JSON.stringify({ v: 1, days }),
+};
+
+/** The `metrics_days` table: one row per UTC day, its counts as `doc`. */
+export const metricsTable: TableCodec<MetricsDays> = {
+  table: "metrics_days",
+  columns: [],
+  rows: (days) =>
+    Object.entries(days).map(([day, counts]) => ({ key: day, doc: { day, counts }, columns: {} })),
+  fromDocs: (docs) => {
+    const days: Record<string, unknown> = {};
+    for (const doc of docs) {
+      const { day, counts } = (doc ?? {}) as { day?: unknown; counts?: unknown };
+      if (typeof day === "string") days[day] = counts;
+    }
+    return { kind: "ok", value: parseMetricsDays({ days }) };
+  },
+};
+
 export class MetricsStore {
   private days: MetricsDays = {};
+  private readonly storage: StoreStorage<MetricsDays>;
 
-  constructor(private readonly filePath: string) {
+  /** A file path (the JSON store) or a storage (server/stores.ts). */
+  constructor(source: string | StoreStorage<MetricsDays>) {
+    this.storage = typeof source === "string" ? jsonFileStorage(source, metricsJson) : source;
     this.load();
   }
 
   private load(): void {
-    if (!existsSync(this.filePath)) return;
-    try {
-      const parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as { days?: unknown };
-      const days = parsed?.days;
-      if (typeof days !== "object" || days === null) return;
-      for (const [day, counts] of Object.entries(days as Record<string, unknown>)) {
-        if (!isDay(day) || typeof counts !== "object" || counts === null) continue;
-        const bucket: DayCounts = {};
-        for (const [name, n] of Object.entries(counts as Record<string, unknown>)) {
-          if (isMetricEvent(name) && typeof n === "number" && Number.isFinite(n) && n > 0) bucket[name] = n;
-        }
-        this.days[day] = bucket;
-      }
-    } catch {
+    this.days = {};
+    this.readOnly = false;
+    const read = this.storage.load();
+    if (read.kind === "ok") this.days = read.value;
+    if (read.kind === "corrupt") {
       // Metrics are history, not data: an unreadable file must not stop the
       // service that holds the collection. But it is not overwritten either:
       // nothing is recorded until someone looks (it may be one bad byte away
       // from months of counts).
       console.warn(
-        `[cardlens] metrics file unreadable at ${this.filePath}; leaving it untouched and recording nothing`,
+        `[cardlens] metrics file unreadable at ${this.storage.label}; leaving it untouched and recording nothing`,
       );
-      this.days = {};
       this.readOnly = true;
     }
+  }
+
+  /** Another process committed (SQLite only): read again before answering. */
+  private fresh(): void {
+    if (this.storage.changed()) this.load();
   }
 
   /** Set when the file on disk could not be parsed. Nothing is written then. */
   private readOnly = false;
 
-  /** Temp → fsync → rename, the same as every other store here. */
+  /** Temp → fsync → rename, the same as every other store here (or one SQLite transaction). */
   private persist(): void {
-    const dir = dirname(this.filePath);
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    const tmp = `${this.filePath}.tmp`;
-    const fd = openSync(tmp, "w");
-    try {
-      writeSync(fd, JSON.stringify({ v: 1, days: this.days }));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(tmp, this.filePath);
+    this.storage.save(this.days);
   }
 
   private prune(now: number): void {
@@ -166,6 +186,7 @@ export class MetricsStore {
   }
 
   add(batch: MetricsDays, now = Date.now()): void {
+    this.fresh();
     if (this.readOnly) return;
     for (const [day, counts] of Object.entries(batch)) addInto((this.days[day] ??= {}), counts);
     this.prune(now);
@@ -177,6 +198,7 @@ export class MetricsStore {
     n: number,
     now = Date.now(),
   ): { from: string; to: string; days: { day: string; counts: DayCounts }[] } {
+    this.fresh();
     const to = utcDay(now);
     const from = utcDay(now - (n - 1) * DAY_MS);
     const days = Object.keys(this.days)
