@@ -618,6 +618,9 @@ $script:SessionDefaults = [ordered]@{
     # and a UX review of UI changes (plus a weekly sample); both read-only, JSON out, validated by the runner
     qa      = [ordered]@{ model = 'claude-haiku-5-5'; previewModel = 'claude-sonnet-5-5'; maxTurns = 25; timeoutMinutes = 15; minMinutes = 8; maxBudgetUsd = 0.50; maxPerDay = 8 }
     ux      = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 25; timeoutMinutes = 15; minMinutes = 8; maxBudgetUsd = 0.50; maxPerDay = 3 }
+    # the independent PR review before the merge (options.prReview, pr-review.ps1): tool-less, a fresh context, the issue
+    # and the diff in the prompt, one JSON verdict out; the diff is capped (pr-review.ps1), so the USD cap stays small
+    prreview = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 3; timeoutMinutes = 8; maxBudgetUsd = 0.60; maxPerDay = 12 }
 }
 
 # Run-wide switches from sessions.json's "options" object (all optional; these are the safe defaults).
@@ -647,9 +650,11 @@ $script:SessionDefaults = [ordered]@{
 #   change, plus a weekly UX sample of one workflow not reviewed for uxStaleDays (every uxSampleDays); product-qa.ps1.
 #   previewQa (needs qaUx): each build's PR is built as a mock-data preview on the tailnet (preview.ps1, ports 8460-8462)
 #   and QA drives it with Playwright BEFORE the merge; merge-pr.ps1 refuses a user-facing merge until the QA gate allows it.
+#   prReview (needs previewQa): a fresh, tool-less reviewer session (sessions.json prreview) reads the issue and the PR diff
+#   after CI and before the merge (pr-review.ps1); blocking findings take the one fix round, merge-pr.ps1 enforces it.
 $script:LoopOptionDefaults = [ordered]@{ proposeIssueDigest = $true; proposeMetricsDigest = $true; compactPrompts = $true; logKeepDays = 30; digestMaxIssues = 150; digestDeployedDays = 3
     productStore = $false; productCollectMinutes = 10; memoryAgent = $false; memoryMinDecisions = 5; memoryEveryDays = 7; requestIntake = $false
-    designSkills = $false; observerPm = $false; observeMetricPoints = 10; qaUx = $false; uxSampleDays = 7; uxStaleDays = 30; previewQa = $false }
+    designSkills = $false; observerPm = $false; observeMetricPoints = 10; qaUx = $false; uxSampleDays = 7; uxStaleDays = 30; previewQa = $false; prReview = $false }
 
 # ---- design skills (options.designSkills) ----------------------------------------------------------
 # Pinned copies outside Ve's ~\.claude (guard.mjs keeps sessions out of it: credentials live there). Only
@@ -807,7 +812,7 @@ function Format-BudgetUsd { param([double]$Usd) return $Usd.ToString('0.00', [Gl
 # ---- daily session caps (run-loop.ps1 keeps the counts in <LOOP_HOME>\state\daily-sessions.json) ----------
 # Every approval starts a run, so without a cap a busy day has no upper bound. The counts are per local day
 # and per kind (build | propose | review); a launch is counted when the session is started (never in a dry run).
-$script:DailyCapKinds = @('build', 'propose', 'review', 'intake', 'memory', 'observe', 'pm', 'qa', 'ux')
+$script:DailyCapKinds = @('build', 'propose', 'review', 'intake', 'memory', 'observe', 'pm', 'qa', 'ux', 'prreview')
 
 # Today's counts from the saved state ($null / another day / garbage = all zero).
 function Get-DailyCounts {
@@ -1224,6 +1229,7 @@ $script:ChangeFailures = [ordered]@{
     'deploy-failed' = 'deploy or live verification failed and was rolled back'
     'session-ended' = 'the session stopped mid-build with work that needs a look (e.g. merged but not verified)'
     'qa'            = 'QA on the PR preview still failed (a failed criterion or a regression) after the one fix round'
+    'review'        = 'the independent PR review still found blocking problems after the one fix round (pr-review.ps1)'
     'held'          = 'not merged: the approval no longer verified after the preview (Ve held it or withdrew the approval)'
     'other'         = 'other failure'
 }

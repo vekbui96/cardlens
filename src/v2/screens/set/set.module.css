@@ -102,6 +102,11 @@
   color: var(--v2-warn);
 }
 
+/* The unsaved-goal notice takes its own line under the chase chip. */
+.goalError {
+  flex-basis: 100%;
+}
+
 .summary {
   font-size: var(--v2-fs-small);
   color: var(--v2-fg-muted);

@@ -272,7 +272,7 @@ Check ($rl0 -match '-Done @\(\$built \| Where-Object \{ -not \$_\.Unparked( -and
 
 # ---- LOOP.md / sessions / runner wiring ------------------------------------------------------------------------------
 $lm = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'LOOP.md'))
-Check ($lm -match '(?m)^## 14\. Preview QA' -and $lm -match '9a\. Preview and QA before the merge' -and $lm -match 'LOOP-PR-READY <ISSUE> <pr#> <sha>') 'LOOP.md has step 9a and section 14'
+Check ($lm -match '(?m)^## 14\. Preview QA' -and $lm -match '9a\. Review, preview and QA before the merge' -and $lm -match 'LOOP-PR-READY <ISSUE> <pr#> <sha>') 'LOOP.md has step 9a and section 14'
 $rl = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'run-loop.ps1'))
 Check ($rl -match "SettingsKind 'qapreview' -GuardModeOverride 'QA_PREVIEW' -PreviewPort" -and $rl -match "qapreview = @\('preview-browse'\)") 'the preview QA session runs with its own settings and guard mode'
 Check ($rl -notmatch '\[string\]\$GuardMode\b' -and $rl -match 'if \(\$GuardModeOverride\) \{ \$guardMode = \$GuardModeOverride \}') 'the guard-mode override is not shadowed by the local $guardMode (PowerShell names are case-insensitive; proof run 20261124-101349)'

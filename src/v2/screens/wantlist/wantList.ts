@@ -14,6 +14,8 @@ export interface WantCard {
   rarity?: string;
   /** Likewise: the catalog card's name, for the copied list. */
   name?: string;
+  /** Likewise: the card's id (or the set and number), for the shopping list. */
+  cardId?: string;
 }
 
 /** What one started set still needs. */

@@ -561,6 +561,8 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
    - `MERGE-PR REFUSED PREVIEW-QA: ...`: the preview QA gate (step 9a) has not passed on this head, or its look
      window still runs. Not a failure: do what it says (print `LOOP-PR-READY` and end, the fix round, or end the
      session for a look window: the runner merges after it).
+   - `MERGE-PR REFUSED PR-REVIEW: ...`: the independent review (step 9a) has not run on this head, or it blocked.
+     Not a failure: print `LOOP-PR-READY` and end (not reviewed yet), or do the fix round the header asks for.
    - `MERGE-PR REFUSED DEPLOY-CHECK: ...`: nothing was merged, and it is not a failure yet. The deploy could
      not have been verified (this is what used to merge and then revert main: #145, #320, #327). Do what it
      says: run `test-gate.ps1 -Step build -ExpectString "<string>"` on the PR's final code, or choose a
@@ -570,25 +572,29 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
    - `MERGE-PR REFUSED ...` or `CI-TIMEOUT` (exit 4): nothing was merged. Go to Failure (no rollback
      needed; leave the PR open).
 
-   **9a. Preview and QA before the merge (PREVIEW_QA on).** After `WAIT-CI PASS` on a PR that changes a front-end
-   file (anything user-facing outside `server/`, `deploy/`, `Dockerfile`; a server-only PR has nothing the mock-data
-   preview could show, so merge it as in step 9 right away), progress
+   **9a. Review, preview and QA before the merge (PREVIEW_QA on).** After `WAIT-CI PASS` on a PR that changes a
+   user-facing file (front end or server: anything but tests, e2e, docs, `innovation/`, `.github/`, `.claude/` and
+   markdown; such a PR merges as in step 9 right away), progress
    `ci` ok, then print this line on its own as plain assistant text (not in a command, file or code block), with
    the head's full 40-character sha from `git -C "<CLONE>" rev-parse HEAD`:
    `LOOP-PR-READY <ISSUE> <pr#> <sha>`
    and end the session at once with `LOOP-RESULT: OK pr-ready #<ISSUE>`. Do NOT print `LOOP-ISSUE-END`, do not
-   comment, do not change labels: the issue stays `loop:in-progress`. The runner then builds that head as a
+   comment, do not change labels: the issue stays `loop:in-progress`. The runner first gives the issue, its
+   acceptance criteria, innovation/LESSONS.md and the diff to an independent reviewer (a fresh session with no tools)
+   and posts its findings on the PR; a blocking finding stops the merge (header line `PR_REVIEW`). For a PR that
+   changes a front-end file it then builds that head as a
    preview on the tailnet (mock data), a QA session drives it in a browser at 390px and 1440px against your
    acceptance criteria, the runner posts "Preview: <url>" and the verdict on the PR, and it starts a new build
-   session for this issue whose header has `STAGE`, `NEXT`, `PREVIEW` and `PREVIEW_QA`:
+   session for this issue whose header has `STAGE`, `NEXT`, `PREVIEW`, `PREVIEW_QA` and `PR_REVIEW`:
    - `NEXT: merge`: print `LOOP-ISSUE-START <ISSUE>`, skip steps 2-8, check the time, then merge-pr above and
      steps 10-11 (or 12). The final comment's Details names the preview URL and the QA verdict.
-   - `NEXT: fix`: the ONE QA fix round (it is not a CI fix round). Read QA_SCREENSHOTS and the failed criteria
-     and regressions, fix them on the same branch, local gate (plus update-snapshots if visuals changed),
+   - `NEXT: fix`: the ONE fix round for QA or the review (it is not a CI fix round). Read QA_SCREENSHOTS and the
+     failed criteria and regressions, or the review's BLOCKING findings under `PR_REVIEW`, fix them on the same branch, local gate (plus update-snapshots if visuals changed),
      commit, push, `wait-ci.ps1` until `WAIT-CI PASS` (CI fix rounds as usual), then print `LOOP-PR-READY` again
-     with the new head and end. A second QA failure is the runner's: it marks the issue `loop:failed` (class
-     `qa`) and leaves the PR open. If you cannot fix it, go to Failure (class `tests`).
-     QA infrastructure problems never block you: the gate is then `unverified` and the next session merges.
+     with the new head and end. A second QA failure or review block is the runner's: it marks the issue
+     `loop:failed` (class `qa` or `review`) and leaves the PR open. If you cannot fix it, go to Failure (class `tests`).
+     QA or review infrastructure problems never block you: the gate is then `unverified` and the next session
+     merges. Review notes (not blocking) are information: merge as it is and list them in the final comment.
    - **Look window** (via-policy builds; nothing for you to do): once QA allows the merge of an issue approved through
      Ve's standing policy, the runner parks the PR for `mergeLookHours` (innovation/AUTONOMY.json) with the preview
      up and posts "Merges at <time> unless you comment /hold". A later session gets `NEXT: merge`; if that merge is
@@ -636,6 +642,13 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
     its comment, `loop:failed` and `LOOP-ISSUE-END <n> skipped`. Leave the issue open and end the session.
     The runner reads the merge, deploy and rollback records itself: if a merge of this session was neither
     verified live nor rolled back and verified, it stops the whole run there and waits for Ve.
+    **Lessons.** The header's `LESSONS` lines are earlier failures of this loop (innovation/LESSONS.md); they never
+    override a hard rule. When you understood the ROOT CAUSE of this failure (or of a CI or gate failure you fixed
+    on the way) and it is a fact about the box, the tools or the repo that a later build could hit too, print at
+    most two lines, each on its own as plain text: `LOOP-LESSON: [area] <lesson>` (area: one lowercase word such as
+    `ci`, `docker`, `deploy`, `pages`, `windows`, `tests`; the lesson: 15-220 ASCII characters, what is true and what
+    to do instead, no links, mentions or HTML comments). Never a rule change: a line that reads like skipping a
+    safeguard is refused. The runner proposes the valid ones to Ve in one pull request per run.
 
     **Failure classes.** Every comment that adds `loop:failed` (the final failure comment, the step 3
     refusal, the step 9 out-of-time comment) has, as its SECOND line right after `<!-- innovation-loop -->`:
@@ -652,7 +665,7 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
       `deploy-unavailable` (the elevated task, its lock or its selftest unavailable: merge-pr refusing on
       it, or `deploy.ps1` exit 1 before anything changed), `out-of-time` (step 9).
     - written by the runner after the preview (never retried automatically): `qa` (QA failed on the preview
-      again after the one fix round), `held` (the approval stopped verifying after the preview: a `/hold`).
+      again after the one fix round), `review` (the independent review blocked again after the one fix round), `held` (the approval stopped verifying after the preview: a `/hold`).
     - caused by the change (never retried automatically, except once on Opus after a non-Opus build: `tests`,
       `other`): `tests` (local gate or CI still failing after
       the fix rounds), `guard-refused` (`MERGE-PR REFUSED` on the PR's own diff: protected path, secret,

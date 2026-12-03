@@ -99,6 +99,38 @@
   white-space: nowrap;
 }
 
+/* A shopping row: the whole row ticks the card (or, unpriced, opens it). */
+.pick {
+  display: flex;
+  align-items: center;
+  gap: var(--v2-space-3);
+  min-height: var(--v2-tap);
+  padding: var(--v2-space-2);
+  border: var(--v2-border-w) solid var(--v2-border-strong);
+  border-radius: var(--v2-radius-sm);
+  background: var(--v2-surface-raised);
+  color: var(--v2-fg);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pick .text {
+  flex: 1;
+}
+
+.pick:focus-visible,
+.pick:focus-within {
+  outline: var(--v2-focus-ring);
+  outline-offset: var(--v2-focus-offset);
+}
+
+.check {
+  flex: none;
+  width: 1.4em;
+  height: 1.4em;
+  accent-color: var(--v2-accent);
+}
+
 /* The empty goals panel's way on: a tap target tall. */
 .goalLink {
   display: flex;

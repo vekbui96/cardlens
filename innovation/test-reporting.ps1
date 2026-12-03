@@ -179,6 +179,12 @@ $null = Publish-LoopRunData -Sessions @([pscustomobject]@{ Path = $bPath; Kind =
     -Repo 'o/r' -GhExe 'gh-not-called' -RunId 'SV' -Mode 'FULL' -OutDir $tmp -NoPost -Approvals @{ 12 = 'via-spec #108' }
 $jv = [IO.File]::ReadAllText((Join-Path $tmp 'run-SV.rundata.json')) | ConvertFrom-Json
 Check (@($jv.approvals).Count -eq 1 -and $jv.approvals[0].issue -eq 12 -and $jv.approvals[0].approval -eq 'via-spec #108') 'run-data json: approval via-spec #N recorded'
+Check (@($jv.contextPacks).Count -eq 0) 'run-data json: no context packs passed -> contextPacks empty'
+$null = Publish-LoopRunData -Sessions @([pscustomobject]@{ Path = $bPath; Kind = 'build'; Issue = 12; Model = 'claude-test-1' }) -Status 'OK' `
+    -Repo 'o/r' -GhExe 'gh-not-called' -RunId 'CP' -Mode 'FULL' -OutDir $tmp -NoPost `
+    -ContextPacks @{ 12 = [ordered]@{ used = $true; job = 'job_00000000000000c1'; why = 'pack job_00000000000000c1'; copy = 'x.pack.md'; builtAt = '2026-12-03T12:00:00' }; 13 = [ordered]@{ used = $false; job = ''; why = 'no pack for o/r#13'; copy = ''; builtAt = '' } }
+$jc = [IO.File]::ReadAllText((Join-Path $tmp 'run-CP.rundata.json')) | ConvertFrom-Json
+Check (@($jc.contextPacks).Count -eq 2 -and $jc.contextPacks[0].issue -eq 12 -and $jc.contextPacks[0].used -eq $true -and $jc.contextPacks[0].job -eq 'job_00000000000000c1' -and $jc.contextPacks[1].used -eq $false -and $jc.contextPacks[1].why -match 'no pack') 'run-data json: contextPacks records per build issue whether a hub pack was used'
 Check ([IO.File]::ReadAllText((Join-Path $tmp 'run-SV.rundata-12.md')) -match 'Approval: via-spec #108') 'run-data comment on an auto-approved slice says approval: via-spec #N'
 Check (-not ([IO.File]::ReadAllText((Join-Path $tmp 'run-S.rundata-12.md')) -match 'Approval: via-spec')) 'no approval line for a label-approved build'
 # a killed build session: its cost is unknown, the run's output tokens are n/a, the note says so

@@ -8,6 +8,7 @@ import { setIdFromCardId } from "../../../utils/cardId.ts";
 import { formatPrice } from "../../../utils/format.ts";
 import { Card, CardArt, Money, Panel, UNPRICED } from "../../primitives/index.ts";
 import { printingsOf } from "../details/printings.ts";
+import type { ShoppingEntry } from "./shopping.ts";
 import styles from "./wantlist.module.css";
 
 /** Cards looked up at once; most are already cached from the screen they were wanted on. */
@@ -18,7 +19,14 @@ const CONCURRENT = 4;
  * collected or not. A card owned in any finish is left out (the goal itself is
  * kept, so it returns if the card is unmarked). Nothing at all when none remain.
  */
-export function WantedCards({ cardIds }: { cardIds: readonly string[] }) {
+export function WantedCards({
+  cardIds,
+  onResolved,
+}: {
+  cardIds: readonly string[];
+  /** Told each card's name and cheapest price once they are known, or null if it would not load. */
+  onResolved?: (cardId: string, entry: ShoppingEntry | null) => void;
+}) {
   const [done, setDone] = useState<ReadonlySet<string>>(() => new Set());
   const onDone = useCallback((cardId: string) => {
     setDone((prev) => (prev.has(cardId) ? prev : new Set(prev).add(cardId)));
@@ -34,7 +42,11 @@ export function WantedCards({ cardIds }: { cardIds: readonly string[] }) {
       <ul className={styles.list}>
         {cardIds.map((cardId, i) => (
           <li key={cardId}>
-            {i < reach ? <WantedRow cardId={cardId} onDone={onDone} /> : <span className={styles.skeleton} />}
+            {i < reach ? (
+              <WantedRow cardId={cardId} onDone={onDone} onResolved={onResolved} />
+            ) : (
+              <span className={styles.skeleton} />
+            )}
           </li>
         ))}
       </ul>
@@ -42,7 +54,15 @@ export function WantedCards({ cardIds }: { cardIds: readonly string[] }) {
   );
 }
 
-function WantedRow({ cardId, onDone }: { cardId: string; onDone: (cardId: string) => void }) {
+function WantedRow({
+  cardId,
+  onDone,
+  onResolved,
+}: {
+  cardId: string;
+  onDone: (cardId: string) => void;
+  onResolved?: (cardId: string, entry: ShoppingEntry | null) => void;
+}) {
   const details = useCardDetails(cardId);
   const card = details.data;
   const setName = card?.setName ?? "";
@@ -56,14 +76,29 @@ function WantedRow({ cardId, onDone }: { cardId: string; onDone: (cardId: string
 
   // The cheapest priced printing, from the same two sources card details uses.
   const catalog = catalogPriceIndex(card ? [card] : []);
-  const prices = card
-    ? printingsOf(printings.index, number, card.variants).finishes.flatMap((finish) => {
-        const price = printingPrice(printings.index, number, finish) ?? catalogPrice(catalog, cardId, finish);
-        return price === undefined ? [] : [price];
-      })
-    : [];
-  const price = prices.length > 0 ? Math.min(...prices) : undefined;
+  const finishes = card ? printingsOf(printings.index, number, card.variants).finishes : [];
+  let price: number | undefined;
+  let finish: string = finishes[0] ?? "normal";
+  for (const f of finishes) {
+    const found = printingPrice(printings.index, number, f) ?? catalogPrice(catalog, cardId, f);
+    if (found !== undefined && (price === undefined || found < price)) {
+      price = found;
+      finish = f;
+    }
+  }
   const pending = card ? price === undefined && printings.isLoading : !details.isError;
+
+  const cardName = card?.name;
+  const rarity = card?.rarity;
+  useEffect(() => {
+    if (pending) return;
+    onResolved?.(
+      cardId,
+      cardName === undefined
+        ? null
+        : { cardId, name: cardName, setName, collectorNumber: number, finish, price: price ?? null, rarity },
+    );
+  }, [onResolved, cardId, pending, cardName, setName, number, finish, price, rarity]);
 
   const name = card?.name ?? cardId;
   const detail = card

@@ -1,0 +1,173 @@
+import { useEffect, useRef, useState } from "react";
+import { screenToPath } from "../../../app/screenUrl.ts";
+import { finishLabel } from "../../../models/finishes.ts";
+import { copyLink } from "../../../web/handOverLink.ts";
+import { Chip, Money, Panel, Stack, UNPRICED } from "../../primitives/index.ts";
+import {
+  amount,
+  budgetLine,
+  parseBudget,
+  pickedTotal,
+  shoppingText,
+  type ShoppingEntry,
+  type ShoppingList,
+} from "./shopping.ts";
+import styles from "./wantlist.module.css";
+
+/**
+ * The Want list as something to shop from: most expensive first, tick what you
+ * are buying, watch it against a budget. Budget and ticks are not stored.
+ */
+export function ShoppingView({
+  list,
+  notLoaded,
+  ready,
+}: {
+  list: ShoppingList;
+  /** Names of what could not be loaded, so the copied list says so. */
+  notLoaded: readonly string[];
+  ready: boolean;
+}) {
+  const [typed, setTyped] = useState("");
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const [text, setText] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const budget = parseBudget(typed);
+  const chosen = pickedTotal(list, picked);
+  const count = list.priced.length + list.unpriced.length;
+
+  const toggle = (cardId: string) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(cardId)) next.add(cardId);
+      return next;
+    });
+
+  const copyList = async () => {
+    const out = shoppingText(list, picked, budget, notLoaded);
+    setText(out);
+    const ok = await copyLink(out);
+    setCopy(ok ? "copied" : "failed");
+    clearTimeout(timer.current);
+    if (ok) timer.current = setTimeout(() => setCopy("idle"), 2500);
+  };
+
+  return (
+    <Stack gap={3}>
+      <label className={styles.control}>
+        <span className={styles.controlLabel}>Shopping budget (USD)</span>
+        <input
+          className={styles.select}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder="e.g. 150"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+        />
+      </label>
+      {/* data-singles-filter: the list passed in has its single wanted cards filtered too. */}
+      <div role="status" data-singles-filter="set-rarity">
+        <p className={styles.headline} data-testid="shopping-total">
+          Picked: {chosen.count} {chosen.count === 1 ? "card" : "cards"}, {amount(chosen.total)}
+        </p>
+        <p className={styles.meta} data-testid="shopping-budget">
+          {budget !== null
+            ? budgetLine(budget, chosen.total)
+            : typed.trim()
+              ? "Type a dollar amount, like 150 or 150.50"
+              : "No budget set"}
+        </p>
+      </div>
+
+      {ready && count > 0 ? (
+        <div className={styles.chips}>
+          <Chip onPress={() => void copyList()}>
+            {copy === "copied" ? "Shopping list copied" : "Copy shopping list"}
+          </Chip>
+        </div>
+      ) : null}
+      {copy === "failed" ? (
+        <div role="alert">
+          <p className={styles.meta}>Copy failed: select and copy the list below.</p>
+          <textarea
+            className={styles.select}
+            readOnly
+            rows={8}
+            value={text}
+            aria-label="Shopping list text"
+            onFocus={(e) => e.currentTarget.select()}
+          />
+        </div>
+      ) : null}
+
+      {list.priced.length > 0 ? (
+        <Panel
+          title="By price"
+          headingLevel={2}
+          aside={<span className={styles.meta}>{amount(list.total)} in all</span>}
+        >
+          <ul className={styles.list}>
+            {list.priced.map((e) => (
+              <li key={e.cardId}>
+                <label className={styles.pick}>
+                  <input
+                    className={styles.check}
+                    type="checkbox"
+                    checked={picked.has(e.cardId)}
+                    onChange={() => toggle(e.cardId)}
+                  />
+                  <EntryText entry={e} />
+                  <span className={styles.price}>
+                    <Money value={e.price} absentLabel={UNPRICED} />
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
+
+      {list.unpriced.length > 0 ? (
+        <Panel
+          title="Unpriced"
+          headingLevel={2}
+          aside={<span className={styles.meta}>{list.unpriced.length} not in the total</span>}
+        >
+          <ul className={styles.list}>
+            {list.unpriced.map((e) => (
+              <li key={e.cardId}>
+                <a className={styles.pick} href={`#${screenToPath({ name: "details", cardId: e.cardId })}`}>
+                  <EntryText entry={e} />
+                  <span className={styles.price}>
+                    <Money value={null} absentLabel={UNPRICED} />
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
+
+      {ready && count === 0 ? (
+        <Panel title="Nothing to shop for" headingLevel={2}>
+          <p className={styles.meta}>No missing or wanted card is listed with these filters.</p>
+        </Panel>
+      ) : null}
+    </Stack>
+  );
+}
+
+function EntryText({ entry }: { entry: ShoppingEntry }) {
+  return (
+    <span className={styles.text}>
+      <span className={styles.name}>{entry.name}</span>
+      <span className={styles.detail}>
+        {[entry.setName, `#${entry.collectorNumber}`, finishLabel(entry.finish)].filter(Boolean).join(" · ")}
+      </span>
+    </span>
+  );
+}

@@ -120,10 +120,14 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { 
 . "$PSScriptRoot\lib.ps1"
 . "$PSScriptRoot\reporting.ps1"   # run data, progress and spec checklists (functions only; used after each session)
 . "$PSScriptRoot\gate-rules.ps1"  # slots, specs, retry rule, precheck, session planning (pure functions)
+. "$PSScriptRoot\pr-review.ps1"     # lessons (innovation/LESSONS.md) and the independent PR review before the merge (options.prReview)
 . "$PSScriptRoot\product-store.ps1"  # Phase 1: decision collector, preferences, memory agent helpers (D:\hub\state\product\cardlens)
 . "$PSScriptRoot\product-intel.ps1"  # Phase 2: coordinator, Observer findings, PM opportunities (options.observerPm)
 . "$PSScriptRoot\product-qa.ps1"     # Phase 3: acceptance criteria, QA after deploys, UX review (options.qaUx)
 . "$PSScriptRoot\preview.ps1"        # PR previews on the tailnet + QA before the merge (options.previewQa; loads preview-rules.ps1)
+. "$PSScriptRoot\context-pack.ps1"   # the ops hub's context pack for a build (advisory; none = build as before)
+$script:ContextPacksDir = 'D:\hub\state\packs'
+$script:ContextPackOf = @{}   # build issue -> was a hub pack used (run data: compare turns and cost with and without)
 $ScriptsDir = (Resolve-Path $PSScriptRoot).Path
 $RunStart = Get-Date
 $RunId = $RunStart.ToString('yyyyMMdd-HHmmss')
@@ -156,7 +160,7 @@ $Cfg = Get-SessionConfig $sessionsJson
 $Opts = Get-LoopOptions $sessionsJson   # run-wide switches (sessions.json "options"; safe defaults in gate-rules.ps1)
 foreach ($k in 'build', 'propose', 'review', 'observe', 'pm', 'qa', 'ux') { if ($MaxTurns -gt 0) { $Cfg[$k].maxTurns = $MaxTurns } }
 $usd = { param([double]$v) if ($v -gt 0) { '$' + (Format-BudgetUsd $v) } else { 'none' } }
-$cfgLine = @('build', 'propose', 'review', 'intake', 'memory', 'observe', 'pm', 'qa', 'ux' | ForEach-Object { $c = $Cfg[$_]; $m = "$($c.model)"; if ($_ -eq 'build') { $m += " (opus: $($c.opusModel) for $(@($c.opusLabels) -join '/'), server deploys, retry of a failed non-Opus build; small: $($c.smallModel) for $(@($c.smallLabels) -join '/'))" }
+$cfgLine = @('build', 'propose', 'review', 'intake', 'memory', 'observe', 'pm', 'qa', 'ux', 'prreview' | ForEach-Object { $c = $Cfg[$_]; $m = "$($c.model)"; if ($_ -eq 'build') { $m += " (opus: $($c.opusModel) for $(@($c.opusLabels) -join '/'), server deploys, retry of a failed non-Opus build; small: $($c.smallModel) for $(@($c.smallLabels) -join '/'))" }
         $b = & $usd (Get-SessionBudget -Kind $_ -Model "$($c.model)" -Config $Cfg)
         if ($_ -eq 'build') { $b = "opus $(& $usd (Get-SessionBudget -Kind 'build' -Model "$($c.opusModel)" -Config $Cfg)), other $b" }
         "$_=$m turns=$($c.maxTurns) timeout=$($c.timeoutMinutes)m maxBudgetUsd=$b maxPerDay=$(if ([int]$c.maxPerDay -gt 0) { $c.maxPerDay } else { 'none' })" }) -join '; '
@@ -628,6 +632,17 @@ function Reset-Clone {
 }
 
 # The run header + the LOOP.md sections one session needs. Returns the prompt path.
+# innovation/LESSONS.md as main has it now (the clone's origin/main, fetched by Reset-Clone), else this checkout's copy;
+# only the valid lines (pr-review.ps1 Get-LessonLines: format, cap, no rule-weakening wording). Read once per run.
+$script:RunLessons = $null
+function Get-RunLessons {
+    if ($null -ne $script:RunLessons) { return @($script:RunLessons) }
+    $t = ''
+    try { $r = Invoke-Git -Repo $script:Clone -Arguments @('show', 'origin/main:innovation/LESSONS.md') -AllowFail -Quiet; if ($r.Code -eq 0) { $t = (@($r.Output) -join "`n") } } catch { }
+    if (-not $t) { $lp = Join-Path $ScriptsDir 'LESSONS.md'; if (Test-Path -LiteralPath $lp -PathType Leaf) { $t = [IO.File]::ReadAllText($lp) } }
+    $script:RunLessons = @(Get-LessonLines $t)
+    return @($script:RunLessons)
+}
 function New-SessionPrompt {
     param([string]$Kind, [int]$Issue = 0, [string]$SessionModel, [int]$Turns, [datetime]$SessionDeadline, $Q, [string]$MainSha, [string]$LiveHead,
         [string]$ServerUsed = '', [string]$BuiltLine = '', [object[]]$KnownIssues = $null, $RequestInfo = $null, [string[]]$PrefLines = @(),
@@ -653,8 +668,10 @@ function New-SessionPrompt {
             $su = 'no'; if ($ServerUsed) { $su = "yes ($ServerUsed): at most one server deploy per run, so if this change needs one, skip it (section 3 step 3)" }
             $lines += "- SERVER_DEPLOYED_THIS_RUN: $su"
             if ($BuiltLine) { $lines += "- EARLIER_THIS_RUN: $BuiltLine" }
-            if ($script:PreviewOn) { $lines += '- PREVIEW_QA: on   (section 3 step 9a: after WAIT-CI PASS on a PR that changes a front-end file, print LOOP-PR-READY and end; a server-only PR merges at once; the runner previews the PR, QA drives it, then a new session merges or fixes)' }
+            if ($script:PreviewOn) { $lines += "- PREVIEW_QA: on   (section 3 step 9a: after WAIT-CI PASS on a PR that changes a user-facing file, front end or server, print LOOP-PR-READY and end; $(if ($script:PrReviewOn) { 'the runner has the diff reviewed by an independent reviewer and previews a front-end PR for QA' } else { 'the runner previews a front-end PR for QA (a server-only PR has nothing to preview)' }), then a new session merges or fixes)" }
             else { $lines += "- PREVIEW_QA: off   ($($script:PreviewWhy)): merge after WAIT-CI PASS as section 3 step 9 says" }
+            # innovation/LESSONS.md (pr-review.ps1): context from past failures, never over the hard rules
+            $lines += @(Format-LessonPromptLines -Lessons @(Get-RunLessons))
             $lines += @($ExtraLines)
         }
         'propose' {
@@ -798,15 +815,15 @@ function Invoke-Session {
     $name = $Kind; if ($Issue -gt 0) { $name = "$Kind-$Issue" }; if ($NameSuffix) { $name += ".$NameSuffix" }
     $s = [pscustomobject]@{ Kind = $Kind; Issue = $Issue; Model = $SessionModel; Path = (Join-Path $script:LoopHome "logs\run-$RunId.$name.jsonl"); Start = (Get-Date)
         EndClass = 'session-ended'; Status = ''; Reason = ''; Ok = $false; Summary = ''; Turns = 0; Cost = $null; ExitCode = $null }
-    $guardMode = @{ build = 'BUILD'; propose = 'PROPOSE'; review = 'PRODUCT_REVIEW'; intake = 'INTAKE'; memory = 'MEMORY'; observe = 'OBSERVE'; pm = 'PM'; qa = 'QA'; ux = 'UX' }[$Kind]
+    $guardMode = @{ build = 'BUILD'; propose = 'PROPOSE'; review = 'PRODUCT_REVIEW'; intake = 'INTAKE'; memory = 'MEMORY'; prreview = 'MEMORY'; observe = 'OBSERVE'; pm = 'PM'; qa = 'QA'; ux = 'UX' }[$Kind]
     if ($GuardModeOverride) { $guardMode = $GuardModeOverride }
     $env:INNOVATION_LOOP_CARDLENS_MODE = $guardMode   # the guard narrows what each kind of session may do
     $env:INNOVATION_LOOP_CARDLENS_PREVIEW_PORT = $(if ($PreviewPort -gt 0) { "$PreviewPort" } else { '' })
     $env:INNOVATION_LOOP_CARDLENS_REQUEST = $(if ($RequestIssue -gt 0) { "$RequestIssue" } else { '' })
     $settingsPath = Join-Path $script:LoopHome "state\claude-settings-$(if ($SettingsKind) { $SettingsKind } else { $Kind }).json"
     $q = { param($x) '"' + $x + '"' }
-    if ($Kind -eq 'memory') {
-        # the memory agent: no tools at all (the input is in the prompt, the output is one JSON object)
+    if ($Kind -in @('memory', 'prreview')) {
+        # the memory agent and the PR reviewer: no tools at all (the input is in the prompt, the output is one JSON object)
         $argList = @('-p', '--output-format', 'stream-json', '--verbose', '--model', $SessionModel, '--max-turns', "$Turns",
             '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--settings', (& $q $settingsPath), '--setting-sources', 'local',
             '--strict-mcp-config', '--no-session-persistence', '--tools', '""')
@@ -832,7 +849,7 @@ function Invoke-Session {
     } catch { Write-Log "session ${name}: $_" 'ERROR'; $s.Reason = "could not run: $_"; $s.EndClass = 'not-started' }
     # every session but the tool-less memory agent needs the PowerShell tool; claude drops it silently for some
     # environment variables (DO_NOT_TRACK did, run 20261122-133356): say so loudly instead of a mysterious failure
-    if ($Kind -ne 'memory' -and (Test-Path -LiteralPath $s.Path)) {
+    if ($Kind -notin @('memory', 'prreview') -and (Test-Path -LiteralPath $s.Path)) {
         foreach ($line in [IO.File]::ReadAllLines($s.Path)) { if ($line -match '"subtype"\s*:\s*"init"') { try { $ini = $line | ConvertFrom-Json; if (@($ini.tools) -notcontains 'PowerShell') { Write-Log "session ${name}: claude offered NO PowerShell tool (tools: $(@($ini.tools) -join ','))" 'ERROR'; [void]$problems.Add("session ${name} had no PowerShell tool (an environment variable hid it); its result is not trustworthy") } } catch { }; break } }
     }
     $result = $null
@@ -1397,6 +1414,8 @@ function Invoke-QaUxPhase {
 # on the live site after the deploy as before. Every preview is torn down when its build ends (and by TTL / PR state).
 $script:PreviewOn = $false
 $script:PreviewWhy = 'options.previewQa is off'
+$script:PrReviewOn = $false     # options.prReview (needs previews): the independent review before the merge
+$script:ReviewOf = @{}          # issue -> pr-review.ps1 New-PrReviewRecord of its last review in this run
 $script:ViaPolicyPreviews = @{}
 $script:PreviewMarker = $script:Marker
 $script:PreviewStages = @('approval', 'plan', 'branch', 'test', 'pr', 'ci', 'preview', 'merge', 'deploy', 'verify', 'done')
@@ -1407,7 +1426,47 @@ function Initialize-Previews {
     if (-not $sv.Ok) { $script:PreviewWhy = "serving is not set up: $($sv.Why) (Ve runs innovation\preview-serve-setup.ps1 -Apply once)"; Write-Log "previews: off ($($script:PreviewWhy))" 'WARN'; return }
     $script:PreviewOn = $true; $script:PreviewWhy = $sv.Why
     Write-Log "previews: on ($($sv.Why)); each build's user-facing PR is previewed and QA'd before the merge"
+    $script:PrReviewOn = [bool]$Opts.prReview
+    Write-Log "independent PR review: $(if ($script:PrReviewOn) { "on (prreview: $($Cfg.prreview.model), diff cap $($script:PrReviewMaxDiffLines) changed lines)" } else { 'off (options.prReview)' })"
     [void](Invoke-PreviewHousekeeping)
+}
+# LOOP-LESSON lines printed by this run's build sessions -> one pull request that adds the valid, new ones to
+# innovation/LESSONS.md (pr-review.ps1 Select-NewLessons / Merge-LessonsFile). innovation/ is protected, so Ve reviews
+# and merges it: a lesson never reaches a prompt without Ve reading it. One lessons PR at a time: while one is open,
+# new lessons are added to its branch. Only the runner pushes it (sessions cannot edit innovation/). Never throws.
+function Invoke-LessonsPr {
+    $touched = $false
+    try {
+        $txt = (@($sessions | Where-Object { $_ -and $_.Kind -eq 'build' } | ForEach-Object { Get-SessionText $_.Path }) -join "`n")
+        if ($txt -notmatch 'LOOP-LESSON:') { return }
+        Invoke-Git -Repo $script:Clone -Arguments @('fetch', '-q', 'origin', '--prune') -Quiet | Out-Null
+        $cur = Invoke-Git -Repo $script:Clone -Arguments @('show', 'origin/main:innovation/LESSONS.md') -AllowFail -Quiet
+        if ($cur.Code -ne 0) { Write-Log 'lessons: innovation/LESSONS.md is not on main; no lessons PR' 'WARN'; return }
+        $open = @(Get-GhJson @('pr', 'list', '-R', $script:Repo, '--state', 'open', '--json', 'number,headRefName', '--limit', '100') | ForEach-Object { $_ } | Where-Object { $_ -and "$($_.headRefName)" -match '^loop/lessons-\d{8}-\d{6}$' } | Select-Object -First 1)
+        $branch = "loop/lessons-$RunId"; $base = 'origin/main'; $prNo = 0
+        if ($open.Count) { $branch = "$($open[0].headRefName)"; $base = "origin/$branch"; $prNo = [int]$open[0].number }
+        $baseText = $(if ($prNo) { (@((Invoke-Git -Repo $script:Clone -Arguments @('show', "${base}:innovation/LESSONS.md") -Quiet).Output) -join "`n") } else { (@($cur.Output) -join "`n") })
+        $sel = Select-NewLessons -Text $txt -Existing @(Get-LessonLines $baseText -Cap 1000)
+        foreach ($x in @($sel.Refused)) { Write-Log "lessons: refused ($($x.Why)): $(ConvertTo-SafeLine $x.Text 200)" 'WARN'; [void]$runNotes.Add("a LOOP-LESSON line was refused ($($x.Why))") }
+        if (-not @($sel.New).Count) { Write-Log 'lessons: no new valid lesson in this run'; return }
+        if ($DryRun) { Write-Log "lessons: dry run, would add to $branch$(if ($prNo) { " (PR #$prNo)" }): $(@($sel.New) -join ' | ')"; return }
+        $merged = Merge-LessonsFile -Text $baseText -NewLines @($sel.New)
+        $touched = $true
+        Invoke-Git -Repo $script:Clone -Arguments @('checkout', '-q', '-f', '-B', $branch, $base) -Quiet | Out-Null
+        [IO.File]::WriteAllText((Join-Path $script:Clone 'innovation\LESSONS.md'), $merged, (New-Object Text.UTF8Encoding $false))
+        Invoke-Git -Repo $script:Clone -Arguments @('add', '--', 'innovation/LESSONS.md') -Quiet | Out-Null
+        Invoke-Git -Repo $script:Clone -Arguments @('commit', '-q', '-m', "Loop lessons from run $RunId", '-m', (@($sel.New) -join "`n")) -Quiet | Out-Null
+        Invoke-Git -Repo $script:Clone -Arguments @('push', '-q', 'origin', "HEAD:refs/heads/$branch") -Quiet | Out-Null   # a new branch, or a fast-forward of the open lessons PR
+        if (-not $prNo) {
+            $bp = Join-Path $script:LoopHome "work\lessons-pr-$RunId.md"
+            $body = @($script:Marker, "Lessons the build sessions of run ``$RunId`` printed (``LOOP-LESSON``) after understanding a failure's root cause, checked by pr-review.ps1 (format, length, no rule-weakening wording). Merge to give them to every later build session and to the PR reviewer; close to drop them.", '') + @($sel.New) + @('', 'Opened by run-loop.ps1. `innovation/` is protected: only Ve merges this.')
+            [IO.File]::WriteAllText($bp, ($body -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+            $r = Invoke-Gh -Arguments @('pr', 'create', '-R', $script:Repo, '--base', 'main', '--head', $branch, '--title', "Loop lessons from run $RunId", '--body-file', $bp) -Quiet
+            Write-Log "lessons: opened a PR with $(@($sel.New).Count) lesson(s): $(@($r.Output) | Select-Object -Last 1)"
+        } else { Write-Log "lessons: added $(@($sel.New).Count) lesson(s) to the open lessons PR #$prNo" }
+        [void]$runNotes.Add("lessons: $(@($sel.New).Count) new lesson(s) proposed in $(if ($prNo) { "PR #$prNo" } else { "a new PR ($branch)" }) for Ve to merge")
+    } catch { Write-Log "lessons: no lessons PR ($_)" 'WARN' }
+    finally { if ($touched) { try { Invoke-Git -Repo $script:Clone -Arguments @('checkout', '-q', '-f', '--detach', 'origin/main') -AllowFail -Quiet | Out-Null } catch { } } }
 }
 # All assistant text of a session transcript plus its final result (where LOOP-PR-READY is printed).
 function Get-SessionText {
@@ -1432,6 +1491,12 @@ function Save-PreviewGate {
         $rec.unverified = @($Qa.Criteria | Where-Object { $_.Result -eq 'unverified' }).Count; $rec.regressions = @($Qa.Regressions | ForEach-Object { "$($_.Workflow): $($_.Summary)" })
     }
     if ($null -ne $Cost) { $rec.cost = [math]::Round([double]$Cost, 4) }
+    # the independent review (merge-pr.ps1 Get-PrReviewMergeGate): this run's review of this head, else the one a
+    # parked run recorded for the same head (the look window's merge in a later run)
+    $rec.reviewRequired = [bool]$script:PrReviewOn
+    $rv = $script:ReviewOf[$Issue]
+    if ((-not $rv -or "$($rv.headSha)" -ne $Sha) -and $Sha) { $old = Read-State "preview-qa-$Issue"; if ($old -and ($old.PSObject.Properties.Name -contains 'review') -and $old.review -and "$($old.review.headSha)" -eq $Sha) { $rv = $old.review } }
+    if ($rv -and $Sha -and "$($rv.headSha)" -eq $Sha) { $rec.review = $rv }
     Save-State "preview-qa-$Issue" $rec
 }
 function Send-PreviewComment {
@@ -1493,11 +1558,73 @@ function Invoke-PreviewQaSession {
     Add-QaLine $Issue ("Preview " + (Format-QaRunDataLine $rec))
     return $res
 }
+# The independent review of PR -Pr at head -Sha (options.prReview, pr-review.ps1): a fresh, tool-less session gets the
+# issue, its acceptance criteria, the lessons and the diff (package-lock and images left out, size-capped) and replies
+# with one JSON verdict. Returns Gate (pass | note | block | unverified | skipped), Review (ConvertFrom-PrReviewOutput),
+# Why, Cost, Model. Never throws: any problem is 'unverified' and never blocks the merge.
+function Invoke-PrReview {
+    param([int]$Issue, [int]$Pr, [string]$Sha, $Scope, [string[]]$Files = @(), $IssueObj, [string[]]$Criteria = @(), [int]$Round = 1)
+    $res = [pscustomobject]@{ Gate = 'unverified'; Review = $null; Why = ''; Cost = $null; Model = '' }
+    try {
+        if ($Scope -and -not $Scope.UserFacing) { $res.Gate = 'skipped'; $res.Why = (Get-PrReviewSkip -Scope $Scope -DiffText '').Why; return $res }
+        [void](Invoke-Git -Repo $script:Clone -Arguments @('fetch', '-q', 'origin', "pull/$Pr/head") -AllowFail -Quiet)
+        $d = Invoke-Git -Repo $script:Clone -Arguments @('diff', '--no-color', '--no-ext-diff', "origin/main...$Sha", '--', '.', ':(exclude)package-lock.json', ':(exclude)*.png') -AllowFail -Quiet
+        if ($d.Code -ne 0) { $res.Why = "cannot diff $Sha against main (git exit $($d.Code))"; return $res }
+        $diff = (@($d.Output) -join "`n")
+        $sk = Get-PrReviewSkip -Scope $Scope -DiffText $diff
+        if ($sk.Skip) { $res.Gate = 'skipped'; $res.Why = $sk.Why; return $res }
+        $sm = Get-SessionModel -Kind 'prreview' -Config $Cfg -Override $Model; $res.Model = $sm
+        $b = Get-PlanBudget
+        if ($b.Verdict -eq 'hold' -or -not (Test-BudgetAllowsModel -Verdict $b.Verdict -Model $sm)) { $res.Why = "$($b.Reason) does not allow the review session"; return $res }
+        $cap = Get-DailyCap 'prreview'; if (-not $cap.Allowed) { $res.Why = $cap.Reason; return $res }
+        $prior = @(); $last = $script:ReviewOf[$Issue]
+        if ($Round -gt 1 -and $last -and "$($last.gate)" -eq 'block') { $prior = @(@($last.findings) | Where-Object { "$_" -match '^- BLOCKING' }) }
+        $prompt = Format-PrReviewPrompt -Issue $Issue -Title "$($IssueObj.title)" -Body "$($IssueObj.body)" -Criteria $Criteria -Lessons @(Get-RunLessons) -DiffText $diff -Files $Files -Round $Round -PriorFindings $prior
+        $pp = Join-Path $script:LoopHome "logs\run-$RunId.prreview-$Issue.r$Round.prompt.md"
+        [IO.File]::WriteAllText($pp, $prompt, (New-Object Text.UTF8Encoding $false))
+        if ($DryRun -and -not $PreviewProof) { $res.Why = "dry run: would review ($($sk.Why); prompt $pp, $((Get-Item -LiteralPath $pp).Length) bytes)"; return $res }
+        $minutes = [int][math]::Floor([math]::Min([double]$Cfg.prreview.timeoutMinutes, (($Deadline - (Get-Date)).TotalMinutes)))
+        if ($minutes -lt 2) { $res.Why = "$minutes min left for the review"; return $res }
+        $s = Invoke-Session -Kind 'prreview' -Issue $Issue -NameSuffix "r$Round" -SettingsKind 'memory' -SessionModel $sm -Turns ([int]$Cfg.prreview.maxTurns) -Minutes $minutes -PromptPath $pp -BudgetUsd (Get-SessionBudget -Kind 'prreview' -Model $sm -Config $Cfg)
+        [void]$sessions.Add($s); $res.Cost = $s.Cost
+        if ($s.EndClass -eq 'not-started') { $res.Why = "the review session could not be started ($($s.Reason))"; return $res }
+        $rv = ConvertFrom-PrReviewOutput -Text $s.Summary
+        if ($rv.Verdict -eq 'unverified') { $res.Why = "the review's reply was unusable ($($rv.Error); ended $($s.EndClass))"; return $res }
+        $res.Review = $rv
+        $notes = @($rv.Findings).Count - $rv.Blocking
+        if ($rv.Verdict -eq 'block') { $res.Gate = 'block'; $res.Why = "$($rv.Blocking) blocking finding(s), $notes note(s)" }
+        elseif ($notes -gt 0) { $res.Gate = 'note'; $res.Why = "no blocking finding, $notes note(s)" }
+        else { $res.Gate = 'pass'; $res.Why = 'no findings' }
+        return $res
+    } catch { $res.Gate = 'unverified'; $res.Why = "review failed: $_"; return $res }
+}
+# Log the review, keep its record for the gate file, and post it on the PR (not for a PR with nothing to review).
+function Publish-PrReview {
+    param([int]$Issue, [int]$Pr, [string]$Sha, $Result, [int]$Round)
+    $script:ReviewOf[$Issue] = New-PrReviewRecord -Sha $Sha -Gate $Result.Gate -Why $Result.Why -Round $Round -Review $Result.Review -Cost $Result.Cost -Model $Result.Model
+    $note = "PR review #${Issue} round ${Round}: $($Result.Gate) ($($Result.Why))"
+    Write-Log $note $(if ($Result.Gate -eq 'block') { 'WARN' } else { 'INFO' }); [void]$runNotes.Add($note)
+    if ($Result.Gate -eq 'skipped' -and "$($Result.Why)" -notmatch 'too large') { return }
+    $s7 = $Sha.Substring(0, [math]::Min(7, $Sha.Length))
+    $body = @("Independent review ($s7, round $Round): **$($Result.Gate)**. $(ConvertTo-SafeLine $Result.Why 240).")
+    $fl = @(Format-PrReviewLines $Result.Review)
+    if ($fl.Count) { $body += ''; $body += $fl }
+    $body += ''
+    $body += switch ($Result.Gate) {
+        'block' { 'The merge is blocked: the build session gets one fix round for the blocking findings; a second block fails the build and leaves this PR open.' }
+        'note' { 'Notes only: the merge goes on.' }
+        'pass' { 'The merge goes on.' }
+        default { 'This PR was not reviewed; the merge goes on (CI and, for a front-end change, the preview QA still gate it).' }
+    }
+    if ($Result.Model) { $body += ''; $body += "<sub>A fresh $($Result.Model) session with no tools read the issue, its acceptance criteria, innovation/LESSONS.md and the diff$(if ($null -ne $Result.Cost) { " (cost `$$([math]::Round([double]$Result.Cost, 2)))" }).</sub>" }
+    Send-PreviewComment -Pr $Pr -Body ($body -join "`n")
+}
 # One preview + QA round for PR -Pr of issue -Issue. Returns Gate (pass | fail | unverified | skipped), Why, Url, Port,
-# Qa, Shots, Sha (the PR's actual head).
+# Qa, Shots, Sha (the PR's actual head), Review (Invoke-PrReview, options.prReview) and FailClass ('review' when the
+# review blocked: no preview then).
 function Invoke-PreviewRound {
     param([int]$Issue, [int]$Pr, [string]$Sha, [int]$Round = 1)
-    $out = [pscustomobject]@{ Gate = 'unverified'; Why = ''; Url = ''; Port = 0; Qa = $null; Shots = ''; Sha = $Sha; ExpiresAt = '' }
+    $out = [pscustomobject]@{ Gate = 'unverified'; Why = ''; Url = ''; Port = 0; Qa = $null; Shots = ''; Sha = $Sha; ExpiresAt = ''; Review = $null; FailClass = '' }
     $wf = Read-Workflows (Join-Path $ScriptsDir 'workflows.json')
     try {
         $p = Get-GhJson @('api', "repos/$($script:Repo)/pulls/$Pr")
@@ -1506,10 +1633,20 @@ function Invoke-PreviewRound {
         if ("$($p.head.sha)" -ne $Sha) { Write-Log "preview #${Issue}: the marker named $Sha but PR #$Pr's head is $($p.head.sha); previewing the head" 'WARN'; $out.Sha = "$($p.head.sha)" }
         $files = @(Get-GhJson @('api', "repos/$($script:Repo)/pulls/$Pr/files?per_page=100") | ForEach-Object { $_ } | Where-Object { $_ } | ForEach-Object { $_.filename; $_.previous_filename } | Where-Object { $_ })
         $scope = Get-QaScope -Files $files
-        if (-not $scope.UserFacing -or -not $scope.PreviewNeeded) { $out.Gate = 'skipped'; $out.Why = $scope.PreviewWhy; return $out }
+        if (-not $scope.UserFacing) { $out.Gate = 'skipped'; $out.Why = $scope.PreviewWhy; return $out }
         $iss = Get-GhJson @('api', "repos/$($script:Repo)/issues/$Issue")
         $comments = @(Get-GhJson @('api', "repos/$($script:Repo)/issues/$Issue/comments?per_page=100") | ForEach-Object { $_ } | Where-Object { $_ })
         $crit = Select-IssueCriteria -Comments $comments -Body "$($iss.body)" -Owner $script:Owner -Marker $script:Marker -Workflows @($wf.Keys)
+        # the independent review first (options.prReview): a blocking finding needs no preview, and a server-only PR,
+        # which the mock-data preview cannot show, is still reviewed
+        if ($script:PrReviewOn) {
+            Set-PreviewProgress -Issue $Issue -Detail "independent review of $($out.Sha.Substring(0, 7))"
+            $rv = Invoke-PrReview -Issue $Issue -Pr $Pr -Sha $out.Sha -Scope $scope -Files $files -IssueObj $iss -Criteria @(@($crit.Criteria) | ForEach-Object { "$($_.Text)" }) -Round $Round
+            $out.Review = $rv
+            Publish-PrReview -Issue $Issue -Pr $Pr -Sha $out.Sha -Result $rv -Round $Round
+            if ($rv.Gate -eq 'block') { $out.Gate = 'fail'; $out.FailClass = 'review'; $out.Why = "the independent review found $($rv.Why)"; return $out }
+        }
+        if (-not $scope.PreviewNeeded) { $out.Gate = 'skipped'; $out.Why = $scope.PreviewWhy; return $out }
         Set-PreviewProgress -Issue $Issue -Detail "building the preview of $($out.Sha.Substring(0, 7)) (mock data)"
         $pv = New-LoopPreview -Issue $Issue -Pr $Pr -Sha $out.Sha -RunId $RunId
         if (-not $pv.Ok) {
@@ -1540,9 +1677,15 @@ function Invoke-PreviewRound {
 # Record and announce one round's gate (PR comment, progress, via-policy, state).
 function Publish-PreviewGate {
     param([int]$Issue, [int]$Pr, $Round, [int]$RoundNo)
+    # a round that ended before its review (an error, no preview of a non-loop branch): the review did not run, which
+    # never blocks; recorded so merge-pr.ps1 does not wait for a review that will not come
+    if ($script:PrReviewOn -and $Round.Sha -and (-not $script:ReviewOf[$Issue] -or "$($script:ReviewOf[$Issue].headSha)" -ne $Round.Sha)) {
+        $script:ReviewOf[$Issue] = New-PrReviewRecord -Sha $Round.Sha -Gate $(if ($Round.Gate -eq 'skipped') { 'skipped' } else { 'unverified' }) -Why "no review in this round ($(ConvertTo-SafeLine $Round.Why 200))" -Round $RoundNo
+    }
     Save-PreviewGate -Issue $Issue -Pr $Pr -Sha $Round.Sha -Gate $Round.Gate -Verdict $(if ($Round.Qa) { $Round.Qa.Verdict } else { $Round.Gate }) -Why $Round.Why -Url $Round.Url -Round $RoundNo -Qa $Round.Qa
     $s7 = $Round.Sha.Substring(0, [math]::Min(7, $Round.Sha.Length))
     $head = "Preview QA ($s7, round $RoundNo): **$($Round.Gate)**. $(ConvertTo-SafeLine $Round.Why 240)."
+    if ($Round.FailClass -eq 'review') { $head = "Preview QA ($s7, round $RoundNo): not run, the independent review blocked the merge (see its comment)." }
     $body = @($head)
     if ($Round.Url) { $body += ''; $body += (Format-PreviewLine -Url $Round.Url -Sha $Round.Sha -ExpiresAt $Round.ExpiresAt) }
     if ($Round.Qa) {
@@ -1553,7 +1696,7 @@ function Publish-PreviewGate {
     if ($Round.Shots) { $body += ''; $body += "<sub>Screenshots (390px / 1440px, on the box): $($Round.Shots)</sub>" }
     $next = switch ($Round.Gate) { 'fail' { 'The merge is blocked.' } 'skipped' { '' } default { 'The merge goes on.' } }
     if ($next) { $body += ''; $body += $next }
-    if ($Round.Gate -ne 'skipped') { Send-PreviewComment -Pr $Pr -Body ($body -join "`n") }
+    if ($Round.Gate -ne 'skipped' -and $Round.FailClass -ne 'review') { Send-PreviewComment -Pr $Pr -Body ($body -join "`n") }
     $st = @{ pass = 'ok'; fail = 'failed'; unverified = 'ok'; skipped = 'skipped' }[$Round.Gate]
     $det = "QA $($Round.Gate) on $s7$(if ($Round.Qa) { " ($(@($Round.Qa.Criteria | Where-Object { $_.Result -eq 'pass' }).Count)/$(@($Round.Qa.Criteria).Count) passed)" })"
     if ($Round.Url) { $det = "Preview: $($Round.Url); $det" } elseif ($Round.Gate -ne 'pass') { $det += ": $(ConvertTo-SafeLine $Round.Why 120)" }
@@ -2061,7 +2204,15 @@ try {
                 [void]$runNotes.Add("#${n}: refused by the pre-check, no session: $($pcx.Why)")
                 continue
             }
-            $pp = New-SessionPrompt -Kind 'build' -Issue $n -SessionModel $sm -Turns $bTurns -SessionDeadline $sessDeadline -Q $q -MainSha $sha -LiveHead $liveHead -ServerUsed $serverUsed -BuiltLine $builtLine -ExtraLines @($pcx.Lines)
+            # the ops hub's context pack (context-pack.ps1): one pointer line, advisory; none / stale / failed check = as before
+            $cpFound = $null; $cpUse = [pscustomobject]@{ Lines = @(); Copy = '' }
+            try {
+                $cpFound = Find-ContextPack -PacksDir $script:ContextPacksDir -Repo $script:Repo -Issue $n
+                $cpUse = Use-ContextPack -Found $cpFound -LogsDir (Join-Path $script:LoopHome 'logs') -RunId $RunId -Issue $n
+            } catch { $cpFound = [pscustomobject]@{ Used = $false; Why = "pack skipped: $($_.Exception.Message)"; JobId = ''; BuiltAt = $null }; $cpUse = [pscustomobject]@{ Lines = @(); Copy = '' } }
+            $script:ContextPackOf[[int]$n] = New-ContextPackRecord $cpFound $cpUse.Copy
+            Write-Log "Phase A: #$n context pack: $(if ($cpUse.Copy) { "used $($cpFound.Why) -> $($cpUse.Copy)" } else { "none ($($cpFound.Why))" })"
+            $pp = New-SessionPrompt -Kind 'build' -Issue $n -SessionModel $sm -Turns $bTurns -SessionDeadline $sessDeadline -Q $q -MainSha $sha -LiveHead $liveHead -ServerUsed $serverUsed -BuiltLine $builtLine -ExtraLines (@($pcx.Lines) + @($cpUse.Lines))
             if ($DryRun) {
                 Write-Log "DRY RUN plan: build session #$n model=$sm ($($bm.Why); labels: $($labels -join ',')) maxTurns=$bTurns timeout=${minutes}m maxBudgetUsd=$(Format-BudgetUsd $bUsd) ($($caps.Why)) daily=($($capD.Reason)) precheck=($($pcx.Why)) prompt=$pp ($((Get-Item -LiteralPath $pp).Length) bytes)"
                 $built += [pscustomobject]@{ Issue = $n; Outcome = 'deployed' }; $simMinutes += 75   # assume it deploys in ~75 min, to show the plan
@@ -2191,9 +2342,13 @@ try {
             Write-Log "build #${n}: after preview round ${pvRound}: $($nx.Action) ($($nx.Why))"
             if ($nx.Action -in @('fail', 'held', 'out-of-time')) {
                     $cls = @{ fail = 'qa'; held = 'held'; 'out-of-time' = 'out-of-time' }[$nx.Action]
+                    if ($nx.Action -eq 'fail' -and $rd.FailClass -eq 'review') { $cls = 'review' }
                     $oc = 'failed'; if ($nx.Action -eq 'held') { $oc = 'skipped' }
                     $syn = switch ($nx.Action) {
-                        'fail' { 'The change did not pass QA on its preview, before and after one fix round, so it was not merged. The live site is unchanged. The pull request is left open with the QA notes on it, so you can look at what went wrong.' }
+                        'fail' {
+                            if ($cls -eq 'review') { 'The independent review found blocking problems in the pull request, before and after one fix round, so it was not merged. The live site is unchanged. The pull request is left open with the review''s findings on it: merge it yourself if you think the review is wrong.' }
+                            else { 'The change did not pass QA on its preview, before and after one fix round, so it was not merged. The live site is unchanged. The pull request is left open with the QA notes on it, so you can look at what went wrong.' }
+                        }
                         'held' { "It was not merged after the preview because its approval no longer verifies ($($apv.Why)). The live site is unchanged and the pull request is left open." }
                         default { 'The pull request is built, green on CI and checked on its preview, but the run ran out of time before the merge. The live site is unchanged; the next run retries it once and merges the open pull request.' }
                     }
@@ -2213,7 +2368,7 @@ try {
                 $min2 = [int][math]::Floor([math]::Min([double]$Cfg.build.timeoutMinutes, (& $minutesLeft)))
                 $sfx = "s$($pvRound + 1)"
                 $pp2 = New-SessionPrompt -Kind 'build' -PromptKind $(if ($nx.Action -eq 'merge') { 'buildmerge' } else { 'buildfix' }) -Issue $n -NameSuffix $sfx -SessionModel $sm -Turns $bTurns -SessionDeadline ((Get-Date).AddMinutes($min2)) -Q $q -MainSha $sha -LiveHead $liveHead -ServerUsed $serverUsed -BuiltLine $builtLine `
-                    -ExtraLines @(Format-PreviewContinueLines -Issue $n -Pr $ready.Pr -Sha $rd.Sha -Next $nx.Action -Url $rd.Url -Gate $rd.Gate -Why $rd.Why -Qa $rd.Qa -ShotsDir $rd.Shots -Round $pvRound)
+                    -ExtraLines (@(Format-PreviewContinueLines -Issue $n -Pr $ready.Pr -Sha $rd.Sha -Next $nx.Action -Url $rd.Url -Gate $rd.Gate -Why $rd.Why -Qa $rd.Qa -ShotsDir $rd.Shots -Round $pvRound) + @(Format-PrReviewContinueLines -Result $rd.Review -Next $nx.Action))
                 $s = Invoke-Session -Kind 'build' -Issue $n -NameSuffix $sfx -SessionModel $sm -Turns $bTurns -Minutes $min2 -PromptPath $pp2 -BudgetUsd $bUsd -Request:$isReq
                 [void]$sessions.Add($s)
                 if ($s.EndClass -eq 'not-started') { [void]$problems.Add("build #${n} (after the preview): the session could not be started ($($s.Reason)); the run stopped"); $stopRun = $true; break }
@@ -2260,6 +2415,8 @@ try {
             if ($outcome -eq 'deployed') { Register-QaTarget -Issue $n }
     }
     if ($mode -eq 'FULL' -and -not $stopRun) { . $phaseA }
+    # LOOP-LESSON lines of this run's build sessions -> a pull request on innovation/LESSONS.md (Ve merges it)
+    if ($mode -eq 'FULL') { Invoke-LessonsPr }
 
     # ---- Phase 3 (options.qaUx): QA of what was deployed, then the UX review, before the Observer and the PM ----
     if (-not $ProductReview) { Invoke-QaUxPhase }
@@ -2409,7 +2566,7 @@ try {
             # into the issue's comment (-QaLines)
             $posted = Publish-LoopRunData -Sessions @($ran | ForEach-Object { [pscustomobject]@{ Path = $_.Path; Kind = $_.Kind; Issue = $(if ($_.Kind -in @('intake', 'qa', 'ux')) { 0 } else { $_.Issue }); Model = $_.Model; About = $(if ($_.Kind -in @('qa', 'ux')) { $_.Issue } else { 0 }) } }) -Status $st `
                 -Repo $script:Repo -GhExe $script:GhExe -RunId $RunId -Mode $mode -Trigger $trigger -LoopHome $script:LoopHome -Waiting $waitLine -Approvals $approvalOf `
-                -WaitingOnSlice @(Get-SliceWaitRunData $finalQueue) -QaLines $script:QaLines -NoPost:$DryRun `
+                -WaitingOnSlice @(Get-SliceWaitRunData $finalQueue) -QaLines $script:QaLines -ContextPacks $script:ContextPackOf -NoPost:$DryRun `
                 -NeedsVe $(if ($script:NeedsVeSetThisRun) { "Run ``$RunId`` left a deploy uncertain ($($script:NeedsVeSetThisRun)). Every automatic run is skipped until Ve checks production and clears it: ``$NeedsVeClear``" } else { '' })
             Write-Log "run data: $posted comment(s) posted"
         } catch { Write-Log "run data / progress reporting skipped: $_" 'WARN' }
