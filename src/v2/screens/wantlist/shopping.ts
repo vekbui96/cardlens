@@ -31,6 +31,32 @@ export function filterSingles(
   );
 }
 
+export interface SetOption {
+  setId: string;
+  setName: string;
+}
+
+/** The Set menu's choices: the `listed` sets, then each other set a single wanted card is from, once. */
+export function withSingleSets(listed: readonly SetOption[], singles: readonly ShoppingEntry[]): SetOption[] {
+  const byId = new Map<string, SetOption>(listed.map((s) => [s.setId, s]));
+  for (const { cardId, setName } of singles) {
+    const setId = setIdFromCardId(cardId);
+    if (!byId.has(setId)) byId.set(setId, { setId, setName });
+  }
+  return [...byId.values()];
+}
+
+/** The rarity chips: those `present`, then the single wanted cards' own within the chosen set, once each. */
+export function withSingleRarities(
+  present: readonly string[],
+  singles: readonly ShoppingEntry[],
+  setId: string | null,
+): string[] {
+  const seen = new Set(present);
+  for (const { rarity } of filterSingles(singles, { setId, rarities: [] })) if (rarity) seen.add(rarity);
+  return [...seen];
+}
+
 export interface ShoppingList {
   /** Most expensive first. */
   priced: ShoppingEntry[];
