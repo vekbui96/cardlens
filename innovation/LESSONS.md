@@ -5,6 +5,7 @@ session (first build, fix round, merge) and the independent PR reviewer get the 
 as context: the hard rules in LOOP.md section 0 and the scripts' checks always win over a lesson.
 
 Rules for this file (pr-review.ps1 Get-LessonLines enforces them; a line that breaks one is ignored):
+
 - one line per lesson: `- YYYY-MM-DD [area] lesson`, newest first, at most 40 lines (the oldest beyond that drop off)
 - area: lowercase letters, digits and dashes (docker, deploy, ci, pages, sqlite, windows, guard, network, ...)
 - a fact about the box, the tools or the repo that would have prevented a failure, 15-220 ASCII characters
