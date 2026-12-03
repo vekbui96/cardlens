@@ -573,11 +573,11 @@ $script:SessionDefaults = [ordered]@{
     memory  = [ordered]@{ model = 'claude-haiku-5-5'; maxTurns = 5; timeoutMinutes = 5; maxBudgetUsd = 0.10; maxPerDay = 2 }
     # Phase 2 (options.observerPm): the Observer runs only when a workflow file or a metric changed (read-only,
     # findings JSON out); the PM replaces the propose session (reads findings, opens proposals that cite them)
-    observe = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 30; timeoutMinutes = 15; maxBudgetUsd = 0.60; maxPerDay = 2 }
+    observe = [ordered]@{ model = 'claude-haiku-5-5'; maxTurns = 30; timeoutMinutes = 15; maxBudgetUsd = 0.60; maxPerDay = 2 }
     pm      = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 80; timeoutMinutes = 45; minMinutes = 15; maxBudgetUsd = 0.75; maxPerDay = 4 }
     # Phase 3 (options.qaUx, product-qa.ps1): QA of each deployed build against its acceptance criteria on the live site,
     # and a UX review of UI changes (plus a weekly sample); both read-only, JSON out, validated by the runner
-    qa      = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 25; timeoutMinutes = 15; minMinutes = 8; maxBudgetUsd = 0.50; maxPerDay = 8 }
+    qa      = [ordered]@{ model = 'claude-haiku-5-5'; previewModel = 'claude-sonnet-5-5'; maxTurns = 25; timeoutMinutes = 15; minMinutes = 8; maxBudgetUsd = 0.50; maxPerDay = 8 }
     ux      = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 25; timeoutMinutes = 15; minMinutes = 8; maxBudgetUsd = 0.50; maxPerDay = 3 }
 }
 
@@ -653,6 +653,28 @@ function Get-DesignSkillsSetup {
         IMPECCABLE_HOOK_DISABLED = '1'; PYTHONDONTWRITEBYTECODE = '1'
     }
     return [pscustomobject]@{ Ok = $true; Reason = 'on'; Allow = $allow; Env = $vars; PathPrepend = $p.PythonDir }
+}
+
+# The ONE map of which LOOP.md sections each session kind gets (run-loop.ps1 New-SessionPrompt and the tests
+# both read it, so a test checks the prompt a session really receives). Section 0 (hard rules) is in every kind;
+# test-queue-rules.ps1 "safety rules reach every session" asserts that every numbered hard rule, and every
+# build-only block, reaches each kind that needs it. buildfix / buildmerge are prompt kinds of a build session
+# (the `<!-- only: -->` filter), not separate entries: they get the build sections.
+$script:PromptSections = [ordered]@{
+    build     = @(0, 2, 3, 6)      # 1 (labels) and 4 (gates summary) left out: section 3 has every command a build needs
+    propose   = @(0, 1, 2, 5, 6)
+    observe   = @(0, 2, 10)
+    pm        = @(0, 1, 2, 5, 6, 11)
+    qa        = @(0, 2, 12)
+    qapreview = @(0, 2, 14)
+    ux        = @(0, 2, 13)
+    review    = @(0, 1, 2, 5, 6, 7)
+    intake    = @(0, 1, 2, 5, 6, 8)
+}
+function Get-PromptSections {
+    param([string]$Kind)
+    if (-not $script:PromptSections.Contains($Kind)) { throw "no LOOP.md section list for session kind '$Kind'" }
+    return @($script:PromptSections[$Kind])
 }
 
 # LOOP.md sections for a session kind, plus section 9 (design skills) when they are on for that kind.
@@ -878,6 +900,9 @@ function Get-SessionModel {
     param([string]$Kind, [string[]]$Labels = @(), $Config, [string]$Override = '', [bool]$OpusRetry = $false, [bool]$ServerDeploy = $false)
     if ($Override) { return $Override }
     if ($Kind -eq 'build') { return (Get-BuildModelChoice -Labels $Labels -Config $Config -OpusRetry $OpusRetry -ServerDeploy $ServerDeploy).Model }
+    # the preview QA gates a merge, so it keeps its own model (qa.previewModel, Sonnet) while the post-deploy
+    # live QA, which never blocks or rolls back anything, runs on qa.model (Haiku since 2026-12-03)
+    if ($Kind -eq 'qapreview') { if ("$($Config['qa'].previewModel)") { return "$($Config['qa'].previewModel)" }; return "$($Config['qa'].model)" }
     return "$($Config[$Kind].model)"
 }
 

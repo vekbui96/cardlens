@@ -649,6 +649,58 @@ Check ($pc -match 'KNOWN_ISSUES' -and $pc -match 'Do not list issues yourself') 
 Check ($pc -notmatch "(\r?\n[ \t]*){3,}") 'no runs of blank lines left by the markers'
 Check ($pc.Length -lt $pf.Length) "compact proposal prompt is smaller ($($pc.Length) < $($pf.Length) chars)"
 
+# ---- safety rules reach every session that needs them (one map: gate-rules.ps1 $PromptSections) ---------------
+# Generic, so a new hard rule or a new only-block is covered without editing this test: every numbered rule of
+# section 0 outside an only-block must reach EVERY prompt kind; every only-block in the intro and section 0 must
+# reach exactly the kinds it names. Prompts are built exactly as run-loop.ps1 New-SessionPrompt builds them.
+$promptKinds = [ordered]@{ build = 'build'; buildfix = 'build'; buildmerge = 'build' }
+foreach ($k in $script:PromptSections.Keys) { if (-not $promptKinds.Contains($k)) { $promptKinds[$k] = $k } }
+$norm = { param([string]$S) ([regex]::Replace("$S", '\s+', ' ')).Trim() }
+$s1 = [regex]::Match($md, '(?m)^## 1\.').Index
+$head = $md.Substring(0, $s1)
+$ruleAnchors = @(); $blockAnchors = @(); $inBlock = $null; $blockFirst = $false
+foreach ($ln in ($head -split "`r?`n")) {
+    $mo = [regex]::Match($ln, '^\s*<!-- only:([a-z,\- ]+) -->\s*$')
+    if ($mo.Success) { $inBlock = @($mo.Groups[1].Value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }); $blockFirst = $true; continue }
+    if ($ln -match '^\s*<!-- /only -->\s*$') { $inBlock = $null; continue }
+    if ($null -ne $inBlock) {
+        if ($blockFirst -and $ln.Trim()) { $blockAnchors += [pscustomobject]@{ Text = (& $norm $ln).Substring(0, [Math]::Min(50, (& $norm $ln).Length)); Kinds = $inBlock }; $blockFirst = $false }
+        continue
+    }
+    $mr = [regex]::Match($ln, '^\s*\d+\.\s+(\S.*)$')
+    if ($mr.Success -and $md.IndexOf('## 0.') -lt $md.IndexOf($ln)) { $t = & $norm $mr.Groups[1].Value; $ruleAnchors += $t.Substring(0, [Math]::Min(50, $t.Length)) }
+}
+Check ($ruleAnchors.Count -ge 14) "section 0 rules found for the reach test ($($ruleAnchors.Count))"
+Check ($blockAnchors.Count -ge 5) "build-only blocks found for the reach test ($($blockAnchors.Count))"
+$allOnlyKinds = @([regex]::Matches($md, '<!-- only:([a-z,\- ]+) -->') | ForEach-Object { $_.Groups[1].Value -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique)
+$badKinds = @($allOnlyKinds | Where-Object { -not $promptKinds.Contains($_) })
+Check ($badKinds.Count -eq 0) "every only-block names a real prompt kind (a typo would silently drop its rules): bad=$($badKinds -join ',')"
+foreach ($pk in $promptKinds.Keys) {
+    $secs = Get-PromptSections $promptKinds[$pk]
+    Check ($secs -contains 0) "$pk gets section 0 (hard rules)"
+    $txt = & $norm (Get-LoopMdSections -Text $md -Sections $secs -Kind $pk)
+    $miss = @($ruleAnchors | Where-Object { -not $txt.Contains($_) })
+    Check ($miss.Count -eq 0) "$pk prompt carries every hard rule (missing: $($miss -join ' | '))"
+    foreach ($b in $blockAnchors) {
+        $has = $txt.Contains($b.Text)
+        if ($b.Kinds -contains $pk) { Check $has "$pk prompt carries its only-block '$($b.Text)'" }
+        else { Check (-not $has) "$pk prompt leaves out the only-block '$($b.Text)' (not its kind)" }
+    }
+}
+$full = & $norm (Get-LoopMdSections -Text $md -Sections (Get-PromptSections 'propose'))
+Check (@($blockAnchors | Where-Object { -not $full.Contains($_.Text) }).Count -eq 0) 'compactPrompts off: every only-block reaches every kind'
+$rl = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'run-loop.ps1'))
+Check ($rl -notmatch '\$sections = @\(' -and ([regex]::Matches($rl, '\$sections = Get-PromptSections \$Kind')).Count -eq $script:PromptSections.Count) 'run-loop.ps1 takes every section list from the one map'
+
+# ---- models per step (Ve, 2026-12-03): routine read-only sessions on Haiku, builds on Sonnet ---------------
+$sc = Get-SessionConfig ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'sessions.json')) | ConvertFrom-Json)
+foreach ($k in 'memory', 'observe', 'qa') { Check ((Get-SessionModel -Kind $k -Config $sc) -match 'haiku') "sessions.json: $k runs on Haiku" }
+foreach ($k in 'pm', 'propose', 'intake', 'review', 'ux', 'qapreview') { Check ((Get-SessionModel -Kind $k -Config $sc) -match 'sonnet') "sessions.json: $k stays on Sonnet" }
+Check ((Get-SessionModel -Kind 'build' -Config $sc) -match 'sonnet' -and (Get-SessionModel -Kind 'build' -Labels @('model:opus') -Config $sc) -match 'opus') 'builds on Sonnet, Opus only on escalation'
+Check ((Get-SessionModel -Kind 'qapreview' -Config (Get-SessionConfig $null)) -match 'sonnet' -and (Get-SessionModel -Kind 'qa' -Config (Get-SessionConfig $null)) -match 'haiku') 'defaults: live QA Haiku, the merge-gating preview QA Sonnet'
+Check ((Get-SessionModel -Kind 'qapreview' -Config (Get-SessionConfig ('{"qa":{"model":"m1"}}' | ConvertFrom-Json))) -eq 'claude-sonnet-5-5') 'qa.model alone does not move the preview QA'
+Check ((Test-BudgetAllowsModel -Verdict 'no-opus' -Model 'claude-haiku-5-5') -and -not (Test-BudgetAllowsModel -Verdict 'hold' -Model 'claude-haiku-5-5')) 'no-opus allows Haiku; hold stops everything'
+
 # ---- KNOWN_ISSUES (the runner's one issue list for the proposal header) -------------------------------------
 function Iss { param([int]$N, [string]$T, [string]$St = 'OPEN', [string[]]$L = @('loop:proposal'), [string]$By = 'vekbui96', [string]$Closed = '')
     [pscustomobject]@{ number = $N; title = $T; state = $St; labels = @($L | ForEach-Object { [pscustomobject]@{ name = $_ } }); author = [pscustomobject]@{ login = $By }; closedAt = $Closed } }
@@ -984,7 +1036,7 @@ $pp2 = Get-LoopMdSections -Text $md2 -Sections @(0, 1, 2, 5, 6) -Kind 'propose'
 Check ($pp2 -match 'check it is feasible' -and $pp2 -match 'Not already on main' -and $pp2 -match 'Not a duplicate' -and $pp2 -match 'Bundle small polish') 'proposal sessions check feasibility and bundle small polish of one screen'
 Check ((Get-LoopMdSections -Text $md2 -Sections @(0, 1, 2, 5, 6, 8) -Kind 'intake') -match 'feasibility check before opening each one') 'intake runs the feasibility check too'
 $rlC = [IO.File]::ReadAllText("$PSScriptRoot\run-loop.ps1")
-Check ($rlC -match "'build' \{\s+#[^\n]*\n\s+\`$sections = @\(0, 2, 3, 6\)") 'build prompts leave out sections 1 and 4'
+Check ((@(Get-PromptSections 'build') -join ',') -eq '0,2,3,6') 'build prompts leave out sections 1 and 4'
 Check ($rlC -match "-PromptKind 'buildmerge'" -and $rlC -match "\{ 'buildmerge' \} else \{ 'buildfix' \}") 'continuation sessions get the trimmed prompt kinds'
 Check ($rlC -match 'Get-BuildPrecheck -Issue \$n' -and $rlC -match 'Set-PrecheckRefused' -and $rlC -match '-Turns \$bTurns' -and $rlC -notmatch "-Turns \(\[int\]\`$Cfg\.build\.maxTurns\)") 'run-loop pre-checks every build and uses the build caps in every build session'
 

@@ -70,7 +70,7 @@ With `observerPm` on (it needs `productStore`), Phase B is two sessions instead 
 neither runs unless there is a reason. A deterministic coordinator in `run-loop.ps1` (`product-intel.ps1`
 `Get-CoordinatorDecision`, no AI) decides before any session starts, and logs why:
 
-- **Observer** (`observe` in sessions.json: Sonnet, 30 turns, 15 min, $0.60, 2 a day) runs only when a file of a
+- **Observer** (`observe` in sessions.json: Haiku since 2026-12-03, 30 turns, 15 min, $0.60, 2 a day) runs only when a file of a
   workflow in `workflows.json` (Home, Collection, Set, Want list, Search, Scan, Binders, Sealed, Target,
   Settings/Sync, onboarding/empty states, shell) changed on main since `cursors.lastObservedCommit`, or a 7-day
   metrics rate moved by `observeMetricPoints` (10) percentage points since the last observation. It gets the
@@ -109,7 +109,7 @@ time; what does not fit waits in `cursors.qa.pending` for the next run (and make
   `<!-- loop-criteria -->` block, one per line: `- <workflow> | <path> | <criterion>` (LOOP.md section 3 step 5).
   The runner reads them from the loop's own comments only (Ve's account, first line the loop marker; anyone
   else's text is ignored). A build without them falls back to the proposal's "How it would be tested".
-- **QA** (`qa`: Sonnet, 25 turns, 15 min, $0.50, 8 a day) starts after each `loop:deployed` build and each shipped
+- **QA** (`qa`: Haiku since 2026-12-03; the preview QA that gates a merge stays on Sonnet, `qa.previewModel`; 25 turns, 15 min, $0.50, 8 a day) starts after each `loop:deployed` build and each shipped
   request child, once the deploy is verified. A deterministic precheck skips it with no session when the merge
   touched only tests, docs or `innovation/` (qa.jsonl records `skipped (no user-facing change)`). It gets the
   criteria with their live URLs, a diff summary and the touched workflows, and checks the LIVE site read-only:
@@ -321,7 +321,7 @@ the issue carries `model:opus` (add it before approving to choose Opus), the pro
 "Pages + server", or it is the one automatic retry of a Sonnet build that failed on the change (class `tests`,
 `other`, `max-turns` or `max-budget`; the failure marker records the model). `size:small` / `test-only` stay on
 Sonnet. The log says which and why (`Phase A: #n model ... (...)`; `gate-rules.ps1 Get-BuildModelChoice`).
-Proposal sessions and the weekly review run on Sonnet. Turn caps: 150 per
+Proposal, PM, intake, UX and weekly review sessions run on Sonnet; the routine read-only ones whose output the runner validates (memory, Observer, post-deploy QA) on Haiku (your decision of 2026-12-03; see "Models per step" in sessions.json). Which LOOP.md sections each kind gets is one map, `gate-rules.ps1 $PromptSections`, and `test-queue-rules.ps1` checks that every hard rule reaches every kind. Turn caps: 150 per
 build session, 80 for proposals, 120 for the review; time limits 150 / 45 / 60 minutes, each cut to what
 is left of the run's 360. `-Model` / `-MaxTurns` on run-loop.ps1 override every session for one run.
 Claude Code's own small background calls (Haiku) are unchanged.
