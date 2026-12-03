@@ -160,15 +160,16 @@ test.describe("want list", () => {
     await openV2(page, "/wantlist");
     const main = page.getByRole("main");
     await page.getByRole("button", { name: "Shopping view" }).click();
-    await expect(main).toContainText("$312.50 in all");
-    await expect(main).toContainText("Charizard VMAX");
+    // Three priced set cards ($378.42) and the $12.50 wanted single.
+    await expect(main).toContainText("$390.92 in all");
+    await expect(main.getByRole("checkbox")).toHaveCount(4);
 
     await main.getByLabel("Set").selectOption("base1");
     await expect(main).toContainText("$300.00 in all");
     await expect(main.getByRole("checkbox")).toHaveCount(1);
 
     await main.getByRole("button", { name: "Clear filters" }).click();
-    await expect(main).toContainText("$312.50 in all");
+    await expect(main).toContainText("$390.92 in all");
   });
 
   test("a row opens the card", async ({ page }) => {
