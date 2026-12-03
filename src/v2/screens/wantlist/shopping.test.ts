@@ -6,6 +6,7 @@ import {
   parseBudget,
   pickedTotal,
   shoppingText,
+  wantedLine,
   type ShoppingEntry,
 } from "./shopping.ts";
 
@@ -50,6 +51,37 @@ describe("filtering single wanted cards", () => {
     expect(ids(shown.priced)).toEqual(["base1-4"]);
     expect(shown.total).toBe(300);
     expect(shoppingText(shown, new Set(), null)).not.toContain("Unknown rarity");
+  });
+});
+
+describe("the header's wanted-cards line", () => {
+  const of = (...entries: ShoppingEntry[]) => buildShopping(entries);
+
+  it("counts and prices the wanted cards", () => {
+    const shown = of(entry("a", 30), entry("b", 10), entry("c", 2.1));
+    expect(wantedLine(shown, 0, 0, "plus ")).toBe("plus 3 wanted cards · $42.10");
+    expect(wantedLine(of(entry("a", 5)), 0, 0)).toBe("1 wanted card · $5.00");
+  });
+
+  it("counts unpriced cards apart and never shows $0.00", () => {
+    expect(wantedLine(of(entry("a", 5), entry("b", null)), 0, 0)).toBe("2 wanted cards · $5.00 · 1 unpriced");
+    expect(wantedLine(of(entry("b", null)), 0, 0)).toBe("1 wanted card · 1 unpriced");
+  });
+
+  it("says the sum is partial while cards resolve or have failed", () => {
+    expect(wantedLine(of(entry("a", 5)), 2, 0, "plus ")).toBe(
+      "plus 1 wanted card · $5.00 so far · 2 more still loading",
+    );
+    expect(wantedLine(of(entry("a", 5)), 0, 1)).toBe(
+      "1 wanted card · $5.00 so far · 1 more could not be loaded",
+    );
+    expect(wantedLine(of(), 2, 1, "plus ")).toBe(
+      "plus wanted cards: 2 still loading · 1 could not be loaded",
+    );
+  });
+
+  it("says nothing when no wanted card counts", () => {
+    expect(wantedLine(of(), 0, 0, "plus ")).toBeNull();
   });
 });
 

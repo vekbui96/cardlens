@@ -8,7 +8,7 @@ import { Chip, Panel, Stack } from "../../primitives/index.ts";
 import { ChasedSets } from "./ChasedSets.tsx";
 import { CopyWantList } from "./CopyWantList.tsx";
 import { ShoppingView } from "./ShoppingView.tsx";
-import { buildShopping, filterSingles, type ShoppingEntry } from "./shopping.ts";
+import { buildShopping, filterSingles, wantedLine, type ShoppingEntry } from "./shopping.ts";
 import { SetSkeleton, WantSetSection, type SectionKind } from "./WantSetSection.tsx";
 import { WantedCards } from "./WantedCards.tsx";
 import {
@@ -159,28 +159,42 @@ export function WantListScreen() {
   }, []);
   // With no started set there are no filter controls, so a remembered filter must not hide singles.
   const singleFilters = started.length > 0 ? filters : DEFAULT_WANT_FILTERS;
-  const shoppingList = buildShopping([
-    ...copySections.flatMap(({ setName, want }) =>
-      want.cards.map((c) => ({
-        cardId: c.cardId ?? `${setName}-${c.collectorNumber}`,
-        name: c.name ?? `Card ${c.collectorNumber}`,
-        setName,
-        collectorNumber: c.collectorNumber,
-        finish: c.finish,
-        price: c.price,
-      })),
-    ),
-    ...filterSingles(
-      wanted.flatMap((id) => singles[id] ?? []),
-      singleFilters,
-    ),
-  ]);
+  const setEntries = copySections.flatMap(({ setName, want }) =>
+    want.cards.map((c) => ({
+      cardId: c.cardId ?? `${setName}-${c.collectorNumber}`,
+      name: c.name ?? `Card ${c.collectorNumber}`,
+      setName,
+      collectorNumber: c.collectorNumber,
+      finish: c.finish,
+      price: c.price,
+    })),
+  );
+  const shownSingles = filterSingles(
+    wanted.flatMap((id) => singles[id] ?? []),
+    singleFilters,
+  );
+  const shoppingList = buildShopping([...setEntries, ...shownSingles]);
   const singlesPending = wanted.filter((id) => !(id in singles)).length;
   // A card that would not load has no rarity to judge, but its id still says which set it is from.
-  const singlesFailed = wanted.filter(
-    (id) =>
-      singles[id] === null && (singleFilters.setId === null || setIdFromCardId(id) === singleFilters.setId),
-  ).length;
+  const inSetFilter = (id: string): boolean =>
+    singleFilters.setId === null || setIdFromCardId(id) === singleFilters.setId;
+  const singlesFailed = wanted.filter((id) => singles[id] === null && inSetFilter(id)).length;
+  // The header's own count: what the singles add to the set cards on screen, as Shopping view counts them.
+  const inSets = new Set(setEntries.map((e) => e.cardId));
+  const extra = (id: string): boolean => !inSets.has(id) && inSetFilter(id);
+  const singlesLine = wantedLine(
+    buildShopping(shownSingles.filter((e) => !inSets.has(e.cardId))),
+    wanted.filter((id) => !(id in singles) && extra(id)).length,
+    wanted.filter((id) => singles[id] === null && extra(id)).length,
+    started.length > 0 ? "plus " : "",
+  );
+  // Present from the first render (as "still loading"), so arriving prices do not move the page.
+  const singlesMeta =
+    singlesLine !== null ? (
+      <p className={styles.meta} data-testid="want-singles">
+        {singlesLine}
+      </p>
+    ) : null;
   const notLoaded = [
     ...(failed > 0 ? [plural(failed, "set", "sets")] : []),
     ...(singlesFailed > 0 ? [plural(singlesFailed, "wanted card", "wanted cards")] : []),
@@ -193,11 +207,16 @@ export function WantListScreen() {
         {loading === null ? (
           <p className={styles.meta}>Loading your sets…</p>
         ) : started.length === 0 ? (
-          <p className={styles.meta}>
-            {knownSets === 0
-              ? "Nothing collected yet. Mark a card in any set and the rest of that set shows up here."
-              : "None of the sets you collect are in the catalog yet."}
-          </p>
+          <Stack gap={1}>
+            {singlesMeta}
+            {knownSets > 0 ? (
+              <p className={styles.meta}>None of the sets you collect are in the catalog yet.</p>
+            ) : wanted.length === 0 ? (
+              <p className={styles.meta}>
+                Nothing collected yet. Mark a card in any set and the rest of that set shows up here.
+              </p>
+            ) : null}
+          </Stack>
         ) : (
           <Stack gap={1}>
             <p className={styles.headline} data-testid="want-headline">
@@ -207,6 +226,7 @@ export function WantListScreen() {
                   ? wantFilteredHeadline(shownTotals)
                   : wantHeadline(totals)}
             </p>
+            {singlesMeta}
             {loading > 0 || failed > 0 ? (
               <p className={styles.meta}>
                 {[
