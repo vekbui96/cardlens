@@ -154,6 +154,14 @@ test.describe("share @visual", () => {
     await expect(page).toHaveScreenshot("trade-enlarged.png", { timeout: 20000 });
   });
 
+  test("a v1 trade link, server error", async ({ page }) => {
+    await serveShare(page, { error: "store_unavailable" }, 503);
+    await page.goto("/?v=1&ui=web#/trade/abc123");
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible({ timeout: 20000 });
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("v1-trade-server-error.png", { timeout: 20000 });
+  });
+
   test("a link that does not work", async ({ page }) => {
     await serveShare(page, { error: "not_found" }, 404);
     await openV2(page, "/live/revoked");
