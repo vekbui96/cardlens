@@ -672,6 +672,7 @@ No pack, a stale one or one that fails a check: the build runs exactly as before
 else changes: guard, reduced token, approval check, deploy task and rollback are untouched. Run data records it per
 build issue (`contextPacks`: used, job, why, copy, builtAt), so turns and cost can be compared with and without.
 Tests: `powershell -ExecutionPolicy Bypass -File innovation\test-context-pack.ps1`.
+
 ## Shared kit (kit.lock.json)
 
 CardLens's loop is a heavy fork of the shared innovation-loop kit (product memory, PR previews, AUTONOMY,
