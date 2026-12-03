@@ -1,5 +1,7 @@
+import { setIdFromCardId } from "../../../utils/cardId.ts";
 import { formatUsd } from "../../../utils/format.ts";
 import { missingLine } from "../../../web/sets/missingListText.ts";
+import type { WantFilters } from "./wantFilters.ts";
 
 /** One card on the shopping list. */
 export interface ShoppingEntry {
@@ -10,6 +12,23 @@ export interface ShoppingEntry {
   finish: string;
   /** USD market price, or null when none is known (never guessed). */
   price: number | null;
+  /** For single wanted cards, so the rarity filter can apply; absent when unknown. */
+  rarity?: string;
+}
+
+/**
+ * Single wanted cards narrowed by the Want list's Set and rarity filters. As for
+ * set cards, an unknown rarity does not match a rarity filter.
+ */
+export function filterSingles(
+  entries: readonly ShoppingEntry[],
+  { setId, rarities }: Pick<WantFilters, "setId" | "rarities">,
+): ShoppingEntry[] {
+  return entries.filter(
+    (e) =>
+      (setId === null || setIdFromCardId(e.cardId) === setId) &&
+      (rarities.length === 0 || (e.rarity !== undefined && rarities.includes(e.rarity))),
+  );
 }
 
 export interface ShoppingList {

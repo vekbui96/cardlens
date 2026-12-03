@@ -154,6 +154,23 @@ test.describe("want list", () => {
     await expect(page.getByRole("heading", { name: "Wanted cards" })).toHaveCount(0);
   });
 
+  test("the shopping view's Set filter applies to single wanted cards too", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    const main = page.getByRole("main");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await expect(main).toContainText("$312.50 in all");
+    await expect(main).toContainText("Charizard VMAX");
+
+    await main.getByLabel("Set").selectOption("base1");
+    await expect(main).toContainText("$300.00 in all");
+    await expect(main.getByRole("checkbox")).toHaveCount(1);
+
+    await main.getByRole("button", { name: "Clear filters" }).click();
+    await expect(main).toContainText("$312.50 in all");
+  });
+
   test("a row opens the card", async ({ page }) => {
     await seedWantList(page);
     await openV2(page, "/wantlist");

@@ -3,14 +3,16 @@ import { useLibrary } from "../../../app/LibraryProvider.tsx";
 import { useSets } from "../../../hooks/useSets.ts";
 import { printingsCache } from "../../../storage/caches.ts";
 import { isChasing, readGoals } from "../../../storage/goals.ts";
+import { setIdFromCardId } from "../../../utils/cardId.ts";
 import { Chip, Panel, Stack } from "../../primitives/index.ts";
 import { ChasedSets } from "./ChasedSets.tsx";
 import { CopyWantList } from "./CopyWantList.tsx";
 import { ShoppingView } from "./ShoppingView.tsx";
-import { buildShopping, type ShoppingEntry } from "./shopping.ts";
+import { buildShopping, filterSingles, type ShoppingEntry } from "./shopping.ts";
 import { SetSkeleton, WantSetSection, type SectionKind } from "./WantSetSection.tsx";
 import { WantedCards } from "./WantedCards.tsx";
 import {
+  DEFAULT_WANT_FILTERS,
   WANT_SORT_LABELS,
   applyWantFilters,
   isFiltering,
@@ -155,6 +157,8 @@ export function WantListScreen() {
         : { ...prev, [cardId]: entry },
     );
   }, []);
+  // With no started set there are no filter controls, so a remembered filter must not hide singles.
+  const singleFilters = started.length > 0 ? filters : DEFAULT_WANT_FILTERS;
   const shoppingList = buildShopping([
     ...copySections.flatMap(({ setName, want }) =>
       want.cards.map((c) => ({
@@ -166,10 +170,17 @@ export function WantListScreen() {
         price: c.price,
       })),
     ),
-    ...wanted.flatMap((id) => singles[id] ?? []),
+    ...filterSingles(
+      wanted.flatMap((id) => singles[id] ?? []),
+      singleFilters,
+    ),
   ]);
   const singlesPending = wanted.filter((id) => !(id in singles)).length;
-  const singlesFailed = wanted.filter((id) => singles[id] === null).length;
+  // A card that would not load has no rarity to judge, but its id still says which set it is from.
+  const singlesFailed = wanted.filter(
+    (id) =>
+      singles[id] === null && (singleFilters.setId === null || setIdFromCardId(id) === singleFilters.setId),
+  ).length;
   const notLoaded = [
     ...(failed > 0 ? [plural(failed, "set", "sets")] : []),
     ...(singlesFailed > 0 ? [plural(singlesFailed, "wanted card", "wanted cards")] : []),
