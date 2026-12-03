@@ -7,6 +7,7 @@ import { Chip, Panel, Stack } from "../../primitives/index.ts";
 import { ChasedSets } from "./ChasedSets.tsx";
 import { CopyWantList } from "./CopyWantList.tsx";
 import { SetSkeleton, WantSetSection, type SectionKind } from "./WantSetSection.tsx";
+import { WantedCards } from "./WantedCards.tsx";
 import {
   WANT_SORT_LABELS,
   applyWantFilters,
@@ -52,11 +53,12 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
  * sets are still on the way, so a partial total never passes for a full one.
  */
 export function WantListScreen() {
-  const { ownedCountsBySet, ownedNumbersBySet } = useLibrary();
+  const { ownedCountsBySet, ownedNumbersBySet, ownedFinishes } = useLibrary();
   const { data: sets } = useSets();
 
-  // Device-local goals, read once per visit: they are changed on the Set screen.
+  // Device-local goals, read once per visit: they are changed on the Set and card screens.
   const [goals] = useState(readGoals);
+  const wanted = goals.cards.filter((cardId) => ownedFinishes(cardId).length === 0);
 
   // Every listed set: started (a card owned) or chased.
   const started = useMemo<StartedSet[]>(() => {
@@ -252,6 +254,8 @@ export function WantListScreen() {
           partial={(loading ?? 0) > 0 || failed > 0}
         />
       )}
+
+      <WantedCards cardIds={wanted} />
 
       {started.map((set) =>
         allowed.has(set.setId) ? (
