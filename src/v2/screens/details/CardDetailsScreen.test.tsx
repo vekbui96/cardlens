@@ -142,6 +142,25 @@ describe("every printing, each markable on its own", () => {
   });
 });
 
+describe("an owned card and the Want list", () => {
+  const NOTE = "Owned cards are not listed under Wanted";
+
+  it("says so while any finish is owned, and not otherwise", async () => {
+    localStorage.clear();
+    stubPrintings();
+    render(<CardDetailsScreen cardId={CARD_ID} />, { wrapper: harness() });
+
+    const normal = await screen.findByRole("button", { name: /^Normal/ });
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+
+    await userEvent.click(normal);
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /^Normal Owned/ }));
+    await waitFor(() => expect(screen.queryByText(NOTE)).not.toBeInTheDocument());
+  });
+});
+
 describe("one tap, with feedback", () => {
   it("confirms a mark and an unmark in words", async () => {
     stubPrintings();
