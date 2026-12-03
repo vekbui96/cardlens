@@ -1,0 +1,11 @@
+# Allowlist: the Dockerfile COPYs only package*.json, server/ and src/. Everything else stays out
+# of the build context, secrets above all.
+*
+!package.json
+!package-lock.json
+!server/
+!src/
+**/*.test.ts
+**/*.test.tsx
+**/.env
+**/.env.*

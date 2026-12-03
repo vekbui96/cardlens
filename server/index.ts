@@ -1,4 +1,4 @@
-import express, { type Request, type Response, type NextFunction } from "express";
+import express, { type IRouter, type Request, type Response, type NextFunction } from "express";
 import cors from "cors";
 import compression from "compression";
 import { SessionStore } from "./sessionStore.ts";
@@ -22,7 +22,8 @@ import { MaultClient } from "./mault.ts";
 import { ValueHistoryJob, ValueHistoryStore, valueHistoryRouter } from "./valueHistory.ts";
 import { defaultDbPath, defaultStoreFactory, storeBackend } from "./stores.ts";
 import { CardIndexLookup } from "./cardIndexLookup.ts";
-import { bearerToken, corsPolicy, listenHost, originAllowed, tokenMatches, TRUST_PROXY } from "./security.ts";
+import { bearerToken, corsPolicy, listenHost, originAllowed, tokenMatches, trustProxy } from "./security.ts";
+import { checkRoleBackend, roleMounts, serverRole, type ServerRole } from "./roles.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
 /** 127.0.0.1 unless HOST says otherwise; see security.ts listenHost. */
@@ -90,6 +91,17 @@ const VALUE_HISTORY_FILE =
  * SQLite file (`CARDLENS_DB`, default cardlens.db beside the collection) once the cutover
  * script has imported and verified them. Caches and binder images are files either way.
  */
+/**
+ * `CARDLENS_ROLE=all|public|owner` (server/roles.ts), default all: the whole server, as before.
+ * The split roles need the SQLite backend (checked here, so a bad pair fails at boot), and the
+ * public role opens it read-only.
+ */
+const ROLE = serverRole();
+const BACKEND = storeBackend();
+checkRoleBackend(ROLE, BACKEND);
+/** Loopback unless TRUSTED_PROXIES says otherwise (a container behind Caddy); security.ts. */
+const TRUST_PROXY = trustProxy(process.env);
+
 const defaultStore = defaultStoreFactory(
   {
     collection: COLLECTION_FILE,
@@ -99,7 +111,8 @@ const defaultStore = defaultStoreFactory(
     valueHistory: VALUE_HISTORY_FILE,
     db: defaultDbPath(COLLECTION_FILE),
   },
-  storeBackend(),
+  BACKEND,
+  { readOnly: ROLE === "public" },
 );
 
 /**
@@ -149,6 +162,13 @@ function securityHeaders(_req: Request, res: Response, next: NextFunction): void
   next();
 }
 
+/** Per-app settings; each defaults to the process environment. Tests pass them. */
+export interface AppOptions {
+  role?: ServerRole;
+  collectionToken?: string;
+  targetToken?: string;
+}
+
 export function createApp(
   store: SessionStore = new SessionStore(SESSION_TTL_MS),
   collection: CollectionStore = defaultStore("collection"),
@@ -160,8 +180,22 @@ export function createApp(
   metrics: MetricsStore = defaultStore("metrics"),
   mault: MaultClient = new MaultClient(new CardIndexLookup()),
   valueHistory: ValueHistoryStore = defaultStore("valueHistory"),
+  options: AppOptions = {},
 ) {
+  const role = options.role ?? ROLE;
+  const collectionToken = options.collectionToken ?? COLLECTION_TOKEN;
+  const targetToken = options.targetToken ?? TARGET_TOKEN;
   const app = express();
+  /**
+   * Where each group of routes is registered (server/roles.ts). In `all` every group is the app
+   * itself, so routes register in exactly today's order. A group this role does not serve is
+   * registered on a router that is never mounted: its routes are unreachable (a 404 from the
+   * app, token or not), while this file keeps one readable list of every route.
+   */
+  const mounts = roleMounts(role);
+  const unmounted: IRouter = express.Router();
+  const pub: IRouter = mounts.publicOnly ? app : unmounted;
+  const own: IRouter = mounts.owner ? app : unmounted;
   // Loopback only (security.ts TRUST_PROXY): Funnel's X-Forwarded-For is
   // believed, a client's own is not, so it cannot choose its rate-limit bucket.
   app.set("trust proxy", TRUST_PROXY);
@@ -221,11 +255,13 @@ export function createApp(
 
   app.get("/api/health", (_req, res) => {
     const unavailable = unavailableStores();
+    // `role` only when split: in `all` the body stays byte for byte what it was.
+    const roleField = role === "all" ? {} : { role };
     if (unavailable.length > 0) {
-      res.status(503).json({ ok: false, sessions: store.size, unavailable });
+      res.status(503).json({ ok: false, sessions: store.size, unavailable, ...roleField });
       return;
     }
-    res.json({ ok: true, sessions: store.size });
+    res.json({ ok: true, sessions: store.size, ...roleField });
   });
 
   /** 503 instead of serving or writing a store that could not be read at boot. */
@@ -247,17 +283,17 @@ export function createApp(
   // temporal dead zone and crash the server on start.
   const printingsLimiter = rateLimiter(60, 60_000);
 
-  app.post("/api/session", companionLimiter, (_req, res) => {
+  pub.post("/api/session", companionLimiter, (_req, res) => {
     const session = store.create();
     res.json({ sessionId: session.sessionId, code: session.code, expiresAt: session.expiresAt });
   });
 
-  app.get("/api/session/:code", companionLimiter, (req, res) => {
+  pub.get("/api/session/:code", companionLimiter, (req, res) => {
     const code = String(req.params.code ?? "").slice(0, 12);
     res.json(store.status(code));
   });
 
-  app.post("/api/session/:code/submit", companionLimiter, (req, res) => {
+  pub.post("/api/session/:code/submit", companionLimiter, (req, res) => {
     const code = String(req.params.code ?? "").slice(0, 12);
     const raw = (req.body as { value?: unknown })?.value;
     if (typeof raw !== "string") {
@@ -288,13 +324,13 @@ export function createApp(
    * permanent.
    */
   function requireToken(req: Request, res: Response, next: NextFunction): void {
-    if (!COLLECTION_TOKEN) {
+    if (!collectionToken) {
       res.status(503).json({ error: "collection_sync_disabled" });
       return;
     }
     // Constant time (security.ts tokenMatches): `!==` returns at the first
     // differing character, which leaks the token a byte at a time.
-    if (!tokenMatches(bearerToken(req.get("authorization")), COLLECTION_TOKEN)) {
+    if (!tokenMatches(bearerToken(req.get("authorization")), collectionToken)) {
       res.status(401).json({ error: "unauthorized" });
       return;
     }
@@ -303,16 +339,16 @@ export function createApp(
 
   const collectionLimiter = rateLimiter(120, 60_000);
 
-  app.get("/api/collection", collectionLimiter, requireToken, requireStores("collection"), (req, res) => {
+  own.get("/api/collection", collectionLimiter, requireToken, requireStores("collection"), (req, res) => {
     const raw = req.query.since;
     const since = typeof raw === "string" ? Number(raw) : 0;
     const rows = Number.isFinite(since) && since > 0 ? collection.since(since) : collection.all();
     res.json({ rows, at: Date.now() });
   });
 
-  app.use(valueHistoryRouter(valueHistory, { auth: requireToken, limiter: collectionLimiter }));
+  own.use(valueHistoryRouter(valueHistory, { auth: requireToken, limiter: collectionLimiter }));
 
-  app.post(
+  own.post(
     "/api/collection/merge",
     collectionLimiter,
     requireToken,
@@ -348,6 +384,8 @@ export function createApp(
       auth: requireToken,
       writeLimiter: rateLimiter(30, 60_000),
       readLimiter: rateLimiter(30, 60_000),
+      // The summary is a public read; the write is the owner's.
+      write: mounts.owner,
     }),
   );
 
@@ -371,14 +409,14 @@ export function createApp(
    */
   const binderImageLimiter = rateLimiter(600, 60_000);
 
-  app.get("/api/binders", binderLimiter, requireToken, requireStores("binders"), (req, res) => {
+  own.get("/api/binders", binderLimiter, requireToken, requireStores("binders"), (req, res) => {
     const raw = req.query.since;
     const since = typeof raw === "string" ? Number(raw) : 0;
     const rows = Number.isFinite(since) && since > 0 ? binders.since(since) : binders.all();
     res.json({ binders: rows, at: Date.now() });
   });
 
-  app.post("/api/binders/merge", binderLimiter, requireToken, requireStores("binders"), (req, res) => {
+  own.post("/api/binders/merge", binderLimiter, requireToken, requireStores("binders"), (req, res) => {
     const body = req.body as { binders?: unknown };
     if (!Array.isArray(body?.binders)) {
       res.status(400).json({ error: "invalid_binders" });
@@ -413,7 +451,7 @@ export function createApp(
    * for the same reason. The id is 16 random bytes and is the credential, which
    * is what lets a shared binder render for somebody who has no token.
    */
-  app.post("/api/binders/images", binderLimiter, requireToken, (req, res) => {
+  own.post("/api/binders/images", binderLimiter, requireToken, (req, res) => {
     const body = req.body as { dataUrl?: unknown };
     try {
       const id = binderImages.save(body?.dataUrl);
@@ -481,7 +519,7 @@ export function createApp(
    * which is the only way the real accuracy numbers ever get measured. The
    * recogniser itself stays on loopback.
    */
-  app.get("/api/recognize/bench", recognitionLimiter, async (_req, res) => {
+  own.get("/api/recognize/bench", recognitionLimiter, async (_req, res) => {
     const reply = await fetch(`${RECOGNITION_URL}/`).catch(() => null);
     if (!reply?.ok) {
       res.status(503).type("text/plain").send("The recognition service is not running.");
@@ -509,12 +547,12 @@ export function createApp(
       );
   });
 
-  app.get("/api/recognize/health", recognitionLimiter, requireToken, async (_req, res) => {
+  own.get("/api/recognize/health", recognitionLimiter, requireToken, async (_req, res) => {
     const reply = await recogniserHealth();
     res.status(reply.status).json(reply.body);
   });
 
-  app.post(
+  own.post(
     "/api/recognize",
     recognitionLimiter,
     requireToken,
@@ -555,7 +593,7 @@ export function createApp(
    */
   const identifyLimiter = rateLimiter(60, 60_000);
 
-  app.post(
+  own.post(
     "/api/cards/identify",
     identifyLimiter,
     requireToken,
@@ -587,11 +625,11 @@ export function createApp(
 
   /** Same fail-closed rule as collection sync, against its own token. */
   function requireTargetToken(req: Request, res: Response, next: NextFunction): void {
-    if (!TARGET_TOKEN) {
+    if (!targetToken) {
       res.status(503).json({ error: "target_bot_disabled" });
       return;
     }
-    if (!tokenMatches(bearerToken(req.get("authorization")), TARGET_TOKEN)) {
+    if (!tokenMatches(bearerToken(req.get("authorization")), targetToken)) {
       res.status(401).json({ error: "unauthorized" });
       return;
     }
@@ -603,11 +641,11 @@ export function createApp(
     res.status(reply.status).json(reply.body);
   }
 
-  app.get("/api/target/state", targetLimiter, requireTargetToken, async (_req, res) => {
+  own.get("/api/target/state", targetLimiter, requireTargetToken, async (_req, res) => {
     await relay(res, "GET", "/api/target/state");
   });
 
-  app.post("/api/target/watchlist", targetLimiter, requireTargetToken, async (req, res) => {
+  own.post("/api/target/watchlist", targetLimiter, requireTargetToken, async (req, res) => {
     const body = req.body as { target?: unknown; name?: unknown };
     const target = typeof body?.target === "string" ? body.target.trim() : "";
     if (!target) {
@@ -621,7 +659,7 @@ export function createApp(
     });
   });
 
-  app.patch("/api/target/watchlist/:tcin", targetLimiter, requireTargetToken, async (req, res) => {
+  own.patch("/api/target/watchlist/:tcin", targetLimiter, requireTargetToken, async (req, res) => {
     const { tcin } = req.params;
     if (!validTcin(tcin)) {
       res.status(400).json({ error: "invalid_tcin" });
@@ -638,7 +676,7 @@ export function createApp(
     await relay(res, "PATCH", `/api/target/watchlist/${tcin}`, patch);
   });
 
-  app.delete("/api/target/watchlist/:tcin", targetLimiter, requireTargetToken, async (req, res) => {
+  own.delete("/api/target/watchlist/:tcin", targetLimiter, requireTargetToken, async (req, res) => {
     const { tcin } = req.params;
     if (!validTcin(tcin)) {
       res.status(400).json({ error: "invalid_tcin" });
@@ -647,7 +685,7 @@ export function createApp(
     await relay(res, "DELETE", `/api/target/watchlist/${tcin}`);
   });
 
-  app.post("/api/target/watchlist/:tcin/check", targetLimiter, requireTargetToken, async (req, res) => {
+  own.post("/api/target/watchlist/:tcin/check", targetLimiter, requireTargetToken, async (req, res) => {
     const { tcin } = req.params;
     if (!validTcin(tcin)) {
       res.status(400).json({ error: "invalid_tcin" });
@@ -662,7 +700,7 @@ export function createApp(
    * removing it again, which is not something a status refresh should ever do
    * by accident.
    */
-  app.post("/api/target/watchlist/:tcin/testcart", targetLimiter, requireTargetToken, async (req, res) => {
+  own.post("/api/target/watchlist/:tcin/testcart", targetLimiter, requireTargetToken, async (req, res) => {
     const { tcin } = req.params;
     if (!validTcin(tcin)) {
       res.status(400).json({ error: "invalid_tcin" });
@@ -671,7 +709,7 @@ export function createApp(
     await relay(res, "POST", `/api/target/watchlist/${tcin}/testcart`);
   });
 
-  app.post("/api/target/pause", targetLimiter, requireTargetToken, async (req, res) => {
+  own.post("/api/target/pause", targetLimiter, requireTargetToken, async (req, res) => {
     const body = req.body as { paused?: unknown };
     if (typeof body?.paused !== "boolean") {
       res.status(400).json({ error: "paused_required" });
@@ -696,7 +734,7 @@ export function createApp(
    * consulted for it at all.
    */ const shareLimiter = rateLimiter(120, 60_000);
 
-  app.post("/api/share", shareLimiter, requireToken, requireStores("shares"), (req, res) => {
+  own.post("/api/share", shareLimiter, requireToken, requireStores("shares"), (req, res) => {
     const body = req.body as { setId?: unknown; setName?: unknown };
     const setId = typeof body?.setId === "string" ? body.setId.trim().slice(0, 40) : "";
     const setName = typeof body?.setName === "string" ? body.setName.trim().slice(0, 120) : "";
@@ -707,7 +745,7 @@ export function createApp(
     res.json(shares.createOrReuse(setId, setName));
   });
 
-  app.get("/api/share", shareLimiter, requireToken, requireStores("shares"), (_req, res) => {
+  own.get("/api/share", shareLimiter, requireToken, requireStores("shares"), (_req, res) => {
     res.json({ shares: shares.live() });
   });
 
@@ -720,7 +758,7 @@ export function createApp(
    * normal first-time case and has to say so — a dead link handed to another
    * collector is the silent failure this codebase keeps being bitten by.
    */
-  app.post(
+  own.post(
     "/api/share/binder",
     shareLimiter,
     requireToken,
@@ -742,7 +780,7 @@ export function createApp(
       res.json(shares.createOrReuseBinder(binder.id, binder.name));
     },
   );
-  app.delete("/api/share/:id", shareLimiter, requireToken, requireStores("shares"), (req, res) => {
+  own.delete("/api/share/:id", shareLimiter, requireToken, requireStores("shares"), (req, res) => {
     const id = String(req.params.id ?? "").slice(0, 64);
     if (!shares.revoke(id)) {
       res.status(404).json({ error: "not_found" });
@@ -817,7 +855,7 @@ export function createApp(
    *
    * No auth: this is public catalog data, same as the card proxy.
    */
-  app.get("/api/printings/:setId", printingsLimiter, async (req, res) => {
+  pub.get("/api/printings/:setId", printingsLimiter, async (req, res) => {
     const setId = String(req.params.setId ?? "").slice(0, 40);
     const setName = typeof req.query.name === "string" ? req.query.name.slice(0, 120) : "";
     if (!setId || !setName) {
@@ -856,7 +894,7 @@ export function createApp(
    *
    * No auth: public catalog data, same as the printings route.
    */
-  app.get("/api/sealed/:setId", printingsLimiter, async (req, res) => {
+  pub.get("/api/sealed/:setId", printingsLimiter, async (req, res) => {
     const setId = String(req.params.setId ?? "").slice(0, 40);
     const setName = typeof req.query.name === "string" ? req.query.name.slice(0, 120) : "";
     if (!setId || !setName) {
@@ -1004,9 +1042,10 @@ export function createApp(
    * The daily value row. Reads the collection as synced here and prices it
    * through the same caches Home's requests fill, so a day costs a few cache
    * reads, not an upstream run. Off under Vitest and when
-   * VALUE_HISTORY_JOB=off (the e2e server), so tests never start timers.
+   * VALUE_HISTORY_JOB=off (the e2e server), so tests never start timers. Only where value
+   * history can be written: the public role's connection is read-only.
    */
-  if (!process.env.VITEST && process.env.VALUE_HISTORY_JOB !== "off") {
+  if (mounts.owner && !process.env.VITEST && process.env.VALUE_HISTORY_JOB !== "off") {
     let setNames: Promise<Map<string, string>> | null = null;
     const nameOf = async (setId: string): Promise<string> => {
       setNames ??= catalogSets.get(SET_LIST_PATH).then(
@@ -1060,7 +1099,7 @@ export function createApp(
    * device on a tethered connection, and the rarity filter becomes a local
    * operation on data the screen already has.
    */
-  app.get("/api/set-information/:setId", proxyLimiter, async (req, res) => {
+  pub.get("/api/set-information/:setId", proxyLimiter, async (req, res) => {
     const setId = String(req.params.setId ?? "").slice(0, 40);
     const setName = typeof req.query.name === "string" ? req.query.name.slice(0, 120) : "";
     if (!setId) {
@@ -1168,7 +1207,7 @@ export function createApp(
    * and everything else is still returned. Home already knows how to say
    * "480 of 973 printings priced"; an empty body would make it say nothing.
    */
-  app.get("/api/catalog/prices", proxyLimiter, async (req, res) => {
+  pub.get("/api/catalog/prices", proxyLimiter, async (req, res) => {
     const requested = String(req.query.sets ?? "")
       .split(",")
       .map((id) => id.trim().replace(/[^A-Za-z0-9._-]/g, ""))
@@ -1213,7 +1252,7 @@ export function createApp(
    * cannot be named is listed in `missing` and the device asks for that one
    * alone.
    */
-  app.get("/api/catalog/names", proxyLimiter, async (req, res) => {
+  pub.get("/api/catalog/names", proxyLimiter, async (req, res) => {
     const requested = String(req.query.sets ?? "")
       .split(",")
       .map((id) => id.trim().replace(/[^A-Za-z0-9._-]/g, ""))
@@ -1248,7 +1287,7 @@ export function createApp(
     res.json({ cards, missing });
   });
 
-  app.get("/api/catalog/sets", proxyLimiter, async (req, res) => {
+  pub.get("/api/catalog/sets", proxyLimiter, async (req, res) => {
     const params = new URLSearchParams();
     for (const key of ["orderBy", "pageSize", "select", "q"]) {
       const value = req.query[key];
@@ -1260,12 +1299,12 @@ export function createApp(
     await proxy(`/sets?${params.toString()}`, res, load);
   });
 
-  app.get("/api/catalog/cards", proxyLimiter, async (req, res) => {
+  pub.get("/api/catalog/cards", proxyLimiter, async (req, res) => {
     const params = catalogCardsParams(req.query as Record<string, unknown>);
     await proxy(`/cards?${params.toString()}`, res);
   });
 
-  app.get("/api/catalog/cards/:id", proxyLimiter, async (req, res) => {
+  pub.get("/api/catalog/cards/:id", proxyLimiter, async (req, res) => {
     const id = String(req.params.id ?? "").replace(/[^a-zA-Z0-9-]/g, "");
     await proxy(`/cards/${encodeURIComponent(id)}`, res);
   });
@@ -1277,9 +1316,24 @@ export function createApp(
 if (!process.env.VITEST) {
   const store = new SessionStore(SESSION_TTL_MS);
   setInterval(() => store.sweep(), 60_000).unref();
-  createApp(store).listen(PORT, HOST, () => {
+  const server = createApp(store).listen(PORT, HOST, () => {
+    // The bound port, not PORT: PORT=0 (the two-process test) picks a free one.
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : PORT;
+    const role = ROLE === "all" ? "" : ` (role: ${ROLE})`;
     console.log(
-      `[cardlens] companion+proxy server on http://${HOST.includes(":") ? `[${HOST}]` : HOST}:${PORT}`,
+      `[cardlens] companion+proxy server on http://${HOST.includes(":") ? `[${HOST}]` : HOST}:${port}${role}`,
     );
+  });
+  /**
+   * SIGTERM is how a container stops (and Node as PID 1 has no default handler for it, so
+   * without this Docker waits out the grace period and kills). Every store write is one
+   * synchronous commit, so there is nothing to flush: stop accepting, let in-flight requests
+   * finish, exit. Windows never delivers SIGTERM, so the NSSM service is unaffected.
+   */
+  process.once("SIGTERM", () => {
+    console.log("[cardlens] SIGTERM: closing");
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3_000).unref();
   });
 }

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { cacheTempPath } from "./storeFile.ts";
 
 /**
  * Server-side cache of the pokemontcg.io set list, on disk.
@@ -103,7 +104,7 @@ export class CatalogSetsStore {
       ) {
         return;
       }
-      const tmp = `${file}.tmp`;
+      const tmp = cacheTempPath(file);
       writeFileSync(tmp, JSON.stringify(entry));
       renameSync(tmp, file);
     } catch (err) {

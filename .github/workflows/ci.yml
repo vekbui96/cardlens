@@ -38,6 +38,46 @@ jobs:
           path: dist
           retention-days: 7
 
+  # The container image (plan 2026-12-02 Phase 3, cardlens step 2): one image, both roles.
+  # Build, smoke BOTH roles through deploy/compose.yaml on one shared volume, and on main push
+  # ghcr.io/vekbui96/cardlens:<sha> and :latest. This deploys NOTHING: production is the NSSM
+  # service in role `all` (deploy/RUNBOOK.md).
+  image:
+    name: Image build · smoke (public + owner) · push
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/vekbui96/cardlens
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: docker build --pull -t "$IMAGE:ci" .
+
+      - name: Image size
+        run: |
+          size=$(docker image inspect -f '{{.Size}}' "$IMAGE:ci")
+          echo "Image size: $((size / 1024 / 1024)) MB" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke (deploy/compose.yaml, both roles, throwaway config, empty volumes)
+        run: bash deploy/ci-smoke.sh ci
+
+      - name: Push to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag "$IMAGE:ci" "$IMAGE:${{ github.sha }}"
+          docker tag "$IMAGE:ci" "$IMAGE:latest"
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
+          echo "Pushed $IMAGE:${{ github.sha }} and :latest" | tee -a "$GITHUB_STEP_SUMMARY"
+
   e2e:
     name: Playwright E2E
     runs-on: ubuntu-latest

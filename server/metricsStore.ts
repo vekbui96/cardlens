@@ -326,24 +326,31 @@ export function summaryDays(raw: unknown): number {
  */
 export function metricsRouter(
   store: MetricsStore,
-  opts: { auth: RequestHandler; writeLimiter: RequestHandler; readLimiter: RequestHandler },
+  opts: {
+    auth: RequestHandler;
+    writeLimiter: RequestHandler;
+    readLimiter: RequestHandler;
+    /** Mount the write (default true). The public role serves only the summary. */
+    write?: boolean;
+  },
 ): Router {
   const router = Router();
 
-  router.post("/api/metrics", opts.writeLimiter, opts.auth, (req, res) => {
-    const length = Number(req.get("content-length") ?? 0);
-    if (length > MAX_BODY_BYTES) {
-      res.status(413).json({ error: "too_large", max: MAX_BODY_BYTES });
-      return;
-    }
-    const parsed = parseMetricsBatch(req.body);
-    if (!parsed.ok) {
-      res.status(400).json({ error: parsed.error });
-      return;
-    }
-    if (Object.keys(parsed.days).length > 0) store.add(parsed.days);
-    res.json({ ok: true, ignored: parsed.ignored });
-  });
+  if (opts.write ?? true)
+    router.post("/api/metrics", opts.writeLimiter, opts.auth, (req, res) => {
+      const length = Number(req.get("content-length") ?? 0);
+      if (length > MAX_BODY_BYTES) {
+        res.status(413).json({ error: "too_large", max: MAX_BODY_BYTES });
+        return;
+      }
+      const parsed = parseMetricsBatch(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      if (Object.keys(parsed.days).length > 0) store.add(parsed.days);
+      res.json({ ok: true, ignored: parsed.ignored });
+    });
 
   router.get("/api/metrics/summary", opts.readLimiter, (req, res) => {
     const n = summaryDays(req.query.days);

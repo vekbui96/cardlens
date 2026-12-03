@@ -138,6 +138,16 @@ REFUSED` line with the reason. It used to start empty, and the next sync then
   overwrote the real file (and an empty binder list let the orphan sweep delete
   binder images). Recovery: see the runbook. `metrics.json` and
   `value-history.json` boot but record nothing while corrupt.
+- **Public/owner split (`CARDLENS_ROLE=all|public|owner`, `server/roles.ts`; 2026-12-02).**
+  Default `all` is the server as it always was: every route in one process. `public` serves
+  only health, the catalog proxy, set information, printings, sealed, the companion relay,
+  share pages, binder art by id and the metrics summary; it never mounts a token route (an
+  owner path is a 404, token or not) and opens `cardlens.db` read-only with an authorizer that
+  refuses writes. `owner` serves the token routes plus those three public reads, and is the
+  only writer. The split roles refuse to boot on `CARDLENS_STORE=json`. Each process needs its
+  own `PORT`; the public one should not hold the tokens. How the two are exposed is Ve's open
+  decision: `plans/2026-12-02-server-architecture/phase3/cardlens-split.md` (options A/B/C).
+  Containers: `deploy/RUNBOOK.md`. Nothing live uses a split role yet.
 - **NordVPN on the laptop blocks Tailscale**, which makes `ts.net` names resolve to the tailnet IP and time out. Test external reachability with `curl --resolve <host>:<port>:199.38.181.54`.
 - PowerShell 5.1: a `gh --jq` filter containing quotes, spaces or `\(…)` gets
   split into stray arguments ("unknown argument"). Use

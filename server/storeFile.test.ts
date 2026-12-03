@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readArrayStore, readStoreFile, writeFileAtomic } from "./storeFile.ts";
+import { cacheTempPath, readArrayStore, readStoreFile, writeFileAtomic } from "./storeFile.ts";
 
 let dir: string;
 let file: string;
@@ -67,5 +67,18 @@ describe("writeFileAtomic", () => {
     mkdirSync(`${file}.tmp`); // the temp path cannot be opened as a file
     expect(() => writeFileAtomic(file, "new")).toThrow();
     expect(readFileSync(file, "utf8")).toBe("old");
+  });
+});
+
+describe("cacheTempPath", () => {
+  it("is per process, so two processes sharing a cache folder never rename each other's temp", () => {
+    expect(cacheTempPath(join("c", "sv1.json"))).toBe(`${join("c", "sv1.json")}.${process.pid}.tmp`);
+  });
+
+  it("is what a cache write goes through, leaving no temp behind", () => {
+    const file = join(dir, "cache", "sv1.json");
+    writeFileAtomic(file, "{}", cacheTempPath(file));
+    expect(readFileSync(file, "utf8")).toBe("{}");
+    expect(existsSync(cacheTempPath(file))).toBe(false);
   });
 });

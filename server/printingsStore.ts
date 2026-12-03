@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TcgdexClient, type SetPrintings } from "../src/integrations/tcgdex/client.ts";
+import { cacheTempPath } from "./storeFile.ts";
 
 /**
  * Server-side cache of TCGdex printings.
@@ -117,7 +118,7 @@ export class PrintingsStore {
     try {
       if (!existsSync(this.dir)) mkdirSync(this.dir, { recursive: true });
       const path = this.file(setId);
-      const tmp = `${path}.tmp`;
+      const tmp = cacheTempPath(path);
       writeFileSync(tmp, JSON.stringify(entry));
       renameSync(tmp, path);
     } catch (err) {
