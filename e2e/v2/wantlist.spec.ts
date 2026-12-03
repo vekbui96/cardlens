@@ -281,6 +281,23 @@ test.describe("want list @visual", () => {
     await expect(page).toHaveScreenshot("wantlist-shopping-hidden-pick.png", { fullPage: true });
   });
 
+  test("only wanted cards, nothing collected", async ({ page }) => {
+    await seedWantList(page);
+    // Registered after seedWantList, so an empty collection wins.
+    await page.addInitScript(
+      ([collection, goals, value]) => {
+        localStorage.setItem(collection as string, "[]");
+        localStorage.setItem(goals as string, value as string);
+      },
+      [COLLECTION_KEY, GOALS_KEY, JSON.stringify({ v: 1, sets: [], cards: ["swsh3-20"] })] as const,
+    );
+    await openV2(page, "/wantlist");
+    await expect(page.getByRole("main").locator('a[href="#/card/swsh3-20"]')).toContainText("$12.50");
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-only-wanted.png", { fullPage: true });
+  });
+
   test("a chased set with no owned cards", async ({ page }) => {
     await seedWantList(page);
     await seedChased(page);
