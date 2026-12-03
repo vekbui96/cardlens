@@ -19,6 +19,7 @@ protected, so Ve merges it.
 
 ## Lessons
 
+- 2026-12-03 [tests] update-snapshots.ps1 -Specs needs the full path e2e/v2/<name>.spec.ts; a bare screen name fails at once.
 - 2026-12-03 [docker] Docker Desktop is gone from server-pc: visual baselines run on the docker-host VM through DOCKER_HOST=ssh://docker-host (update-snapshots.ps1 sets it).
 - 2026-12-03 [sqlite] The live cardlens store is SQLite (cardlens.db): a data snapshot is a VACUUM INTO copy, never a file copy of a database that is open.
 - 2026-12-03 [pages] A static-only Pages change (no JS or CSS string) is verified by comparing the served bytes of the changed file, not by a string in the bundle.
