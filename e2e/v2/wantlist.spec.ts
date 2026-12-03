@@ -238,6 +238,26 @@ test.describe("want list @visual", () => {
     await expect(page).toHaveScreenshot("wantlist-shopping-set.png", { fullPage: true });
   });
 
+  test("the shopping view with a ticked card hidden by the set filter", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    await expect(page.getByTestId("want-headline")).toHaveText(
+      "To finish: 5 cards missing across 3 sets, 3 priced, about $378.42, 2 unpriced",
+    );
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await page.getByLabel("Shopping budget (USD)").fill("350");
+    await page.getByRole("checkbox").first().check();
+    await expect(page.getByTestId("shopping-budget")).toHaveText("$50.00 left of $350.00");
+    await page.getByRole("main").getByLabel("Set").selectOption("sv3");
+    await expect(page.getByRole("main")).toContainText("$58.42 in all");
+    await expect(page.getByRole("button", { name: "Copy shopping list" })).toBeVisible();
+    await page.getByLabel("Shopping budget (USD)").blur();
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-shopping-hidden-pick.png", { fullPage: true });
+  });
+
   test("a chased set with no owned cards", async ({ page }) => {
     await seedWantList(page);
     await seedChased(page);
