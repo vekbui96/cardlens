@@ -43,6 +43,10 @@ $script:QaNonUserFacingRx = @(
 # Front-end files that change what a screen looks like (the fallback when there is no deploy record)
 $script:QaUiFileRx = @('^src/.*\.(tsx|css)$', '^index\.html$', '^public/', '^src/v2/tokens\.css$')
 $script:QaSnapshotRx = '(^|/)[^/]*-snapshots/.*\.png$'
+# A user-facing change outside these cannot change the static mock-data PR preview (the preview is a front-end
+# build): server-only, deploy and container files. Such a PR needs no preview QA (2026-12-03, faster gate);
+# anything else user-facing (src/, public/, index.html, package files, config, unknown paths) still gets one.
+$script:PreviewNotNeededRx = @('^server/', '^deploy/', '^Dockerfile$', '^\.dockerignore$')
 # The v2 spec of each workflow (the UX reviewer reads the design system and the workflow's spec)
 $script:UxWorkflowSpecs = [ordered]@{ home = '01-home'; collection = '02-collection'; set = '03-set-cards'; binders = '04-binders'; scan = '06-scan'
     sealed = '08-target-sealed'; target = '08-target-sealed'; search = '09-search-details'; wantlist = '02-collection'; onboarding = '01-home'; shell = '00-foundation' }
@@ -144,7 +148,11 @@ function Get-QaScope {
     elseif ($snap.Count -gt 0) { $uiChanged = $true; $why = "UI changed ($($snap.Count) visual baseline(s) updated)" }
     elseif ($null -eq $DeployRec -and $ui.Count -gt 0) { $uiChanged = $true; $why = "UI changed ($($ui.Count) front-end file(s); no deploy record)" }
     else { $why = "user-facing, no visible UI change ($($user.Count) file(s))" }
-    return [pscustomobject]@{ UserFacing = ($user.Count -gt 0); UiChanged = $uiChanged; Files = $fs; UserFiles = $user; UiFiles = $ui; Snapshots = $snap; Reason = $why }
+    $pvFiles = @($user | Where-Object { $f = $_; -not (@($script:PreviewNotNeededRx | Where-Object { $f -match $_ }).Count) })
+    $pvWhy = 'front-end file(s) changed: the preview shows them'
+    if ($user.Count -eq 0) { $pvWhy = $why } elseif ($pvFiles.Count -eq 0) { $pvWhy = "no front-end file ($($user.Count) server/deploy file(s)): the mock-data preview cannot show the change" }
+    return [pscustomobject]@{ UserFacing = ($user.Count -gt 0); UiChanged = $uiChanged; Files = $fs; UserFiles = $user; UiFiles = $ui; Snapshots = $snap; Reason = $why
+        PreviewNeeded = ($pvFiles.Count -gt 0); PreviewWhy = $pvWhy }
 }
 
 # ---- cursors ------------------------------------------------------------------------------------------------------

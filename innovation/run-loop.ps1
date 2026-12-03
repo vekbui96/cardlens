@@ -622,6 +622,8 @@ function Reset-Clone {
     Invoke-Git -Repo $script:Clone -Arguments @('checkout', '-f', '-B', 'main', 'origin/main') -Quiet | Out-Null
     Invoke-Git -Repo $script:Clone -Arguments @('reset', '--hard', 'origin/main') -Quiet | Out-Null
     Invoke-Git -Repo $script:Clone -Arguments @('clean', '-fdx', '-e', 'node_modules', '-e', '.cache') -Quiet | Out-Null
+    # one fresh npm ci per build (test-gate.ps1 skips later installs of the same build while the lockfile is unchanged)
+    Remove-Item -LiteralPath (Join-Path $script:Clone 'node_modules\.loop-install-stamp') -Force -ErrorAction SilentlyContinue
     return (Get-GitValue -Repo $script:Clone -Arguments @('rev-parse', 'origin/main'))
 }
 
@@ -651,7 +653,7 @@ function New-SessionPrompt {
             $su = 'no'; if ($ServerUsed) { $su = "yes ($ServerUsed): at most one server deploy per run, so if this change needs one, skip it (section 3 step 3)" }
             $lines += "- SERVER_DEPLOYED_THIS_RUN: $su"
             if ($BuiltLine) { $lines += "- EARLIER_THIS_RUN: $BuiltLine" }
-            if ($script:PreviewOn) { $lines += '- PREVIEW_QA: on   (section 3 step 9a: after WAIT-CI PASS on a user-facing PR, print LOOP-PR-READY and end; the runner previews the PR, QA drives it, then a new session merges or fixes)' }
+            if ($script:PreviewOn) { $lines += '- PREVIEW_QA: on   (section 3 step 9a: after WAIT-CI PASS on a PR that changes a front-end file, print LOOP-PR-READY and end; a server-only PR merges at once; the runner previews the PR, QA drives it, then a new session merges or fixes)' }
             else { $lines += "- PREVIEW_QA: off   ($($script:PreviewWhy)): merge after WAIT-CI PASS as section 3 step 9 says" }
             $lines += @($ExtraLines)
         }
@@ -1504,7 +1506,7 @@ function Invoke-PreviewRound {
         if ("$($p.head.sha)" -ne $Sha) { Write-Log "preview #${Issue}: the marker named $Sha but PR #$Pr's head is $($p.head.sha); previewing the head" 'WARN'; $out.Sha = "$($p.head.sha)" }
         $files = @(Get-GhJson @('api', "repos/$($script:Repo)/pulls/$Pr/files?per_page=100") | ForEach-Object { $_ } | Where-Object { $_ } | ForEach-Object { $_.filename; $_.previous_filename } | Where-Object { $_ })
         $scope = Get-QaScope -Files $files
-        if (-not $scope.UserFacing) { $out.Gate = 'skipped'; $out.Why = $scope.Reason; return $out }
+        if (-not $scope.UserFacing -or -not $scope.PreviewNeeded) { $out.Gate = 'skipped'; $out.Why = $scope.PreviewWhy; return $out }
         $iss = Get-GhJson @('api', "repos/$($script:Repo)/issues/$Issue")
         $comments = @(Get-GhJson @('api', "repos/$($script:Repo)/issues/$Issue/comments?per_page=100") | ForEach-Object { $_ } | Where-Object { $_ })
         $crit = Select-IssueCriteria -Comments $comments -Body "$($iss.body)" -Owner $script:Owner -Marker $script:Marker -Workflows @($wf.Keys)

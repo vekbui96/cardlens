@@ -7,11 +7,18 @@
   change, so the loop does not run the Playwright suite locally; merge-pr.ps1 requires CI's Playwright E2E and
   v2 Visual Regression jobs green on the PR head):
     install  npm.cmd ci                                     (package-lock; never npm install, never --omit=dev)
+             skipped when node_modules\.loop-install-stamp matches the lockfile and Node version (written
+             after the last successful npm ci; run-loop.ps1 deletes it at each build's start, so a build gets
+             one fresh npm ci and its later -Step all / fix-round installs skip it; -FreshInstall forces it)
              then `playwright install chromium` (no --with-deps on Windows) so the browser revision the
              installed @playwright/test wants is present after a Playwright bump (update-snapshots and a
              manual e2e need it); logs the revision; a failed download fails the gate
     format   npm.cmd run format                              (Prettier is enforced by CI; run after edits)
-    verify   npm.cmd run verify                              (format:check, typecheck, lint, check:v2, unit tests)
+    verify   format:check (left out under -Step all: format just wrote the files), typecheck, lint, check:v2,
+             then the unit tests a diff against origin/main can reach (gate-rules.ps1 Get-UnitTestScope): the
+             full suite for any src/ or config change, `vitest run server/` for server-only changes, none for
+             tests/docs/e2e/loop-only changes. -FullUnit always runs the full suite. CI runs the full suite on
+             every PR and stays the merge gate.
     unit     npm.cmd exec -- vitest run <-UnitFilter>        (quick iteration on one test file)
     build    npm.cmd run build with the Pages env set IN POWERSHELL (VITE_BASE=/cardlens/; never Git Bash,
              which mangles it into /Program Files/Git/cardlens/), then dist\index.html must reference
@@ -45,9 +52,12 @@ param(
     [string]$UnitFilter = '',
     [string]$ExpectString = '',
     [string]$NoVisibleString = '',
-    [string]$RepoPath = ''
+    [string]$RepoPath = '',
+    [switch]$FreshInstall,
+    [switch]$FullUnit
 )
 . "$PSScriptRoot\lib.ps1"
+. "$PSScriptRoot\gate-rules.ps1"   # Get-UnitTestScope, Get-InstallStamp
 . "$PSScriptRoot\live-check.ps1"   # Get-NoVisibleStringDecision, Find-ModulesInSourceMaps (same rule as deploy.ps1)
 Start-ScriptLog "test-gate-$Issue-$Step"
 . "$PSScriptRoot\resource-rules.ps1"   # BelowNormal for this process and what it starts (npm ci, verify, vite build)
@@ -108,8 +118,18 @@ foreach ($s in $steps) {
     try {
         switch ($s) {
             'install' {
-                $r = Invoke-Native -File $npm -Arguments @('ci', '--no-audit', '--no-fund') -WorkDir $full -AllowFail -Quiet
-                if ($r.Code -ne 0) { Fail "npm ci failed (exit $($r.Code)); package.json and package-lock.json must agree (the loop cannot run npm install)"; break }
+                $stampPath = Join-Path $full 'node_modules\.loop-install-stamp'
+                $nodeV = "$((Invoke-Native -File $script:NodeExe -Arguments @('--version') -AllowFail -Quiet).Output | Select-Object -Last 1)"
+                $want = Get-InstallStamp -LockText ([IO.File]::ReadAllText((Join-Path $full 'package-lock.json'))) -NodeVersion $nodeV
+                $have = ''; if (Test-Path -LiteralPath $stampPath) { $have = ([IO.File]::ReadAllText($stampPath)).Trim() }
+                if (-not $FreshInstall -and $have -eq $want -and (Test-Path -LiteralPath (Join-Path $full 'node_modules\.package-lock.json'))) {
+                    Write-Log "node_modules already matches package-lock.json and Node $nodeV (stamp from this build's npm ci): npm ci skipped"
+                } else {
+                    Remove-Item -LiteralPath $stampPath -Force -ErrorAction SilentlyContinue
+                    $r = Invoke-Native -File $npm -Arguments @('ci', '--no-audit', '--no-fund') -WorkDir $full -AllowFail -Quiet
+                    if ($r.Code -ne 0) { Fail "npm ci failed (exit $($r.Code)); package.json and package-lock.json must agree (the loop cannot run npm install)"; break }
+                    [IO.File]::WriteAllText($stampPath, $want)
+                }
                 $pw = Install-PlaywrightBrowser -Dir $full
                 if ($pw) { Fail "playwright browser: $pw" }
             }
@@ -118,10 +138,36 @@ foreach ($s in $steps) {
                 if ($r.Code -ne 0) { Fail "npm run format failed (exit $($r.Code))" }
             }
             'verify' {
-                $r = Invoke-Native -File $npm -Arguments @('run', 'verify') -WorkDir $full -AllowFail -Quiet
-                $tail = @($r.Output | Where-Object { $_ -match 'Tests\s+\d|Test Files|error|warn|Code style issues|problems?\)' } | Select-Object -Last 15)
-                foreach ($t in $tail) { Write-Log "  $t" }
-                if ($r.Code -ne 0) { Fail ("npm run verify failed (exit $($r.Code)): " + (($tail | Select-Object -Last 5) -join ' | ')) }
+                # npm run verify's parts, so the unit tests can be narrowed to what the diff reaches (CI runs them all)
+                $parts = @('format:check', 'typecheck', 'lint', 'check:v2')
+                if ($Step -eq 'all') { $parts = @('typecheck', 'lint', 'check:v2'); Write-Log 'format:check left out: the format step just ran prettier --write' }
+                foreach ($part in $parts) {
+                    $r = Invoke-Native -File $npm -Arguments @('run', $part) -WorkDir $full -AllowFail -Quiet
+                    $tail = @($r.Output | Where-Object { $_ -match 'error|warn|Code style issues|problems?\)' } | Select-Object -Last 10)
+                    foreach ($t in $tail) { Write-Log "  $t" }
+                    if ($r.Code -ne 0) { Fail ("npm run $part failed (exit $($r.Code)): " + (($tail | Select-Object -Last 5) -join ' | ')); break }
+                }
+                if ($failures.Count -gt 0) { break }
+                $us = [pscustomobject]@{ Scope = 'full'; Why = '-FullUnit' }
+                if (-not $FullUnit) {
+                    $changed = @()
+                    $changed += @((Invoke-Git -Repo $full -Arguments @('diff', '--name-only', 'origin/main') -AllowFail -Quiet).Output)
+                    $changed += @((Invoke-Git -Repo $full -Arguments @('ls-files', '--others', '--exclude-standard') -AllowFail -Quiet).Output)
+                    $us = Get-UnitTestScope -Files $changed
+                    if ($us.Scope -eq 'server') {
+                        # the narrowing is sound only while src/ never imports server/: check it on this tree
+                        $gg = Invoke-Git -Repo $full -Arguments @('grep', '-l', '-E', '(\.\./)+server/', '--', 'src') -AllowFail -Quiet
+                        if ($gg.Code -ne 1) { $us = [pscustomobject]@{ Scope = 'full'; Why = "full suite: src/ imports server/ ($(@($gg.Output) -join ', '))" } }
+                    }
+                }
+                Write-Log "unit tests: $($us.Scope) ($($us.Why))"
+                $ua = switch ($us.Scope) { 'full' { @('exec', '--', 'vitest', 'run') } 'server' { @('exec', '--', 'vitest', 'run', 'server/') } default { $null } }
+                if ($ua) {
+                    $r = Invoke-Native -File $npm -Arguments $ua -WorkDir $full -AllowFail -Quiet
+                    $tail = @($r.Output | Where-Object { $_ -match 'Tests\s+\d|Test Files|^\s*FAIL\s' } | Select-Object -Last 15)
+                    foreach ($t in $tail) { Write-Log "  $t" }
+                    if ($r.Code -ne 0) { Fail ("unit tests ($($us.Scope)) failed (exit $($r.Code)): " + (($tail | Select-Object -Last 5) -join ' | ')) }
+                }
             }
             'unit' {
                 if (-not $UnitFilter -or $UnitFilter -notmatch '^[A-Za-z0-9_./\\-]+$') { throw '-UnitFilter <path to a test file> is required (letters, digits, . / \ _ - only)' }

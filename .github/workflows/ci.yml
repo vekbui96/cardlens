@@ -20,7 +20,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # node_modules keyed on the exact lockfile (and runner OS / Node): a hit skips `npm ci` (~45 s).
+      - id: nm
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: nm-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+      - if: steps.nm.outputs.cache-hit != 'true'
+        run: npm ci
       - name: Typecheck
         run: npm run typecheck
       - name: Lint
@@ -78,27 +85,57 @@ jobs:
           docker push "$IMAGE:latest"
           echo "Pushed $IMAGE:${{ github.sha }} and :latest" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  e2e:
-    name: Playwright E2E
+  # The full non-visual suite, split over 3 machines (it took ~7 of CI's ~8-9 minutes as one job). Each
+  # shard starts its own web + API servers with its own scratch data, so nothing is shared between them.
+  # The required check stays the single job named "Playwright E2E" below (the innovation loop's merge gate
+  # matches that exact name), which passes only when every shard passed.
+  e2e-shard:
+    name: Playwright E2E shard ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - id: nm
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: nm-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+      - if: steps.nm.outputs.cache-hit != 'true'
+        run: npm ci
+      # browsers keyed on the lockfile (the Playwright version); the OS packages still come from --with-deps
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
       - name: Run E2E
-        run: npm run e2e
+        run: npm run e2e -- --shard=${{ matrix.shard }}/3
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: playwright-report
           retention-days: 7
+
+  e2e:
+    name: Playwright E2E
+    needs: e2e-shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every shard passed
+        run: |
+          echo "shards: ${{ needs.e2e-shard.result }}"
+          test "${{ needs.e2e-shard.result }}" = "success"
 
   # v2 visual regression.
   #
@@ -123,7 +160,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - id: nm
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: nm-playwright-v1.61.1-noble-node22-${{ hashFiles('package-lock.json') }}
+      - if: steps.nm.outputs.cache-hit != 'true'
+        run: npm ci
       - name: Run visual specs
         run: npm run e2e:visual
       - name: Upload diffs

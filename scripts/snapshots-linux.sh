@@ -11,6 +11,11 @@
 #
 #   bash scripts/snapshots-linux.sh
 #
+# or only some visual specs (the rest of the baselines are left as they are; CI's
+# visual job still compares every one of them):
+#
+#   bash scripts/snapshots-linux.sh e2e/v2/home.spec.ts e2e/v2/binders.spec.ts
+#
 # It needs Docker: any engine the docker CLI reaches, local (Docker Desktop) or
 # remote (DOCKER_HOST=ssh://docker-host, the server-pc VM the innovation loop
 # uses since Docker Desktop was retired there, 2026-12-02). The image is the
@@ -20,7 +25,9 @@
 # Nothing is bind-mounted, so a remote engine works: the repo is streamed into
 # a created container with `docker cp` (without node_modules, so the host's
 # Windows-built node_modules is never touched by a Linux `npm ci`), and only the
-# generated PNGs are copied back out the same way.set -euo pipefail
+# generated PNGs are copied back out the same way.
+
+set -euo pipefail
 
 # MUST match the `container.image` of the `visual` job in
 # .github/workflows/ci.yml. That job is what these baselines are compared
@@ -33,6 +40,15 @@ IMAGE="mcr.microsoft.com/playwright:v1.61.1-noble"
 # one hardcoded directory, so it generated every stream's Linux baselines inside
 # the container and then threw all but one set away.
 OUT="e2e/v2"
+
+# Optional spec filter: only e2e/v2/<name>.spec.ts files that exist (they are passed
+# into the container as arguments, never through a shell string).
+for spec in "$@"; do
+  if [[ ! "$spec" =~ ^e2e/v2/[A-Za-z0-9._-]+\.spec\.ts$ ]] || [[ ! -f "$spec" ]]; then
+    echo "not a visual spec file: $spec (expected e2e/v2/<name>.spec.ts)" >&2
+    exit 2
+  fi
+done
 
 INSTALLED="$(node -p "require('./node_modules/@playwright/test/package.json').version")"
 if [[ "$IMAGE" != *"v${INSTALLED}-"* ]]; then
@@ -59,7 +75,7 @@ cid="$(docker create --cpus "${SNAPSHOT_CPUS:-2}" --memory "${SNAPSHOT_MEMORY:-3
     echo "==> generating snapshots"
     # Same selection the CI job runs, so there is one definition of "the visual
     # specs" rather than two that drift.
-    npm run snapshots --silent
+    npm run snapshots --silent -- "$@"
 
     echo "==> collecting linux baselines"
     mkdir -p /out
@@ -73,7 +89,7 @@ cid="$(docker create --cpus "${SNAPSHOT_CPUS:-2}" --memory "${SNAPSHOT_MEMORY:-3
       found=1
     done
     [ "$found" = 1 ] || { echo "no -linux.png produced -- did the specs run?" >&2; exit 1; }
-  ')"
+  ' bash "$@")"
 trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
 
 # Without .claude/worktrees too: those are whole checkouts of this repo,
