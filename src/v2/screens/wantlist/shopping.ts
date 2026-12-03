@@ -21,6 +21,8 @@ export interface ShoppingList {
 }
 
 const cents = (n: number): number => Math.round(n * 100) / 100;
+/** A sum or budget: zero is a real amount here, where `formatUsd` reads it as a missing price. */
+export const amount = (n: number): string => (n === 0 ? "$0.00" : formatUsd(n));
 const sum = (entries: readonly ShoppingEntry[]): number =>
   cents(entries.reduce((n, e) => n + (e.price ?? 0), 0));
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
@@ -58,8 +60,8 @@ export function parseBudget(typed: string): number | null {
 export function budgetLine(budget: number, spent: number): string {
   const left = cents(budget - spent);
   return left < 0
-    ? `${formatUsd(-left)} over the ${formatUsd(budget)} budget`
-    : `${formatUsd(left)} left of ${formatUsd(budget)}`;
+    ? `${amount(-left)} over the ${amount(budget)} budget`
+    : `${amount(left)} left of ${amount(budget)}`;
 }
 
 const line = (e: ShoppingEntry): string =>
@@ -80,11 +82,11 @@ export function shoppingText(
     );
   }
   const summary = [
-    `Total: ${formatUsd(list.total)} for ${plural(list.priced.length, "priced card", "priced cards")}`,
+    `Total: ${amount(list.total)} for ${plural(list.priced.length, "priced card", "priced cards")}`,
   ];
   const chosen = pickedTotal(list, picked);
   if (chosen.count > 0) {
-    summary.push(`Picked: ${plural(chosen.count, "card", "cards")}, ${formatUsd(chosen.total)}`);
+    summary.push(`Picked: ${plural(chosen.count, "card", "cards")}, ${amount(chosen.total)}`);
   }
   if (budget !== null) summary.push(`Budget: ${budgetLine(budget, chosen.total)}`);
   blocks.push(summary.join("\n"));

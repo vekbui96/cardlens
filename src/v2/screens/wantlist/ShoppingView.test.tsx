@@ -14,6 +14,7 @@ describe("ShoppingView", () => {
   it("runs a total against the typed budget as cards are ticked, leaving unpriced ones out", () => {
     render(<ShoppingView list={list} notLoaded={[]} ready />);
     expect(screen.getByTestId("shopping-budget")).toHaveTextContent("No budget set");
+    expect(screen.getByTestId("shopping-total")).toHaveTextContent("Picked: 0 cards, $0.00");
     fireEvent.change(screen.getByLabelText("Shopping budget (USD)"), { target: { value: "45" } });
     fireEvent.click(screen.getByRole("checkbox", { name: /Big/ }));
     expect(screen.getByTestId("shopping-total")).toHaveTextContent("Picked: 1 card, $40.00");

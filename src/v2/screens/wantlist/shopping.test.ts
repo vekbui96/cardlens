@@ -41,6 +41,14 @@ describe("shopping list", () => {
     expect(budgetLine(15, 20)).toBe("$5.00 over the $15.00 budget");
   });
 
+  it("writes a zero amount as dollars, never as unavailable", () => {
+    expect(budgetLine(20, 20)).toBe("$0.00 left of $20.00");
+    expect(budgetLine(0, 0)).toBe("$0.00 left of $0.00");
+    expect(shoppingText(buildShopping([entry("b", null)]), new Set(), null)).toContain(
+      "Total: $0.00 for 0 priced cards",
+    );
+  });
+
   it("reads a typed dollar amount and refuses anything else", () => {
     expect(parseBudget(" $1,000.50 ")).toBe(1000.5);
     expect(parseBudget("150")).toBe(150);

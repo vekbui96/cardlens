@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { screenToPath } from "../../../app/screenUrl.ts";
 import { finishLabel } from "../../../models/finishes.ts";
-import { formatUsd } from "../../../utils/format.ts";
 import { copyLink } from "../../../web/handOverLink.ts";
 import { Chip, Money, Panel, Stack, UNPRICED } from "../../primitives/index.ts";
 import {
+  amount,
   budgetLine,
   parseBudget,
   pickedTotal,
@@ -71,7 +71,7 @@ export function ShoppingView({
       </label>
       <div role="status">
         <p className={styles.headline} data-testid="shopping-total">
-          Picked: {chosen.count} {chosen.count === 1 ? "card" : "cards"}, {formatUsd(chosen.total)}
+          Picked: {chosen.count} {chosen.count === 1 ? "card" : "cards"}, {amount(chosen.total)}
         </p>
         <p className={styles.meta} data-testid="shopping-budget">
           {budget !== null
@@ -107,7 +107,7 @@ export function ShoppingView({
         <Panel
           title="By price"
           headingLevel={2}
-          aside={<span className={styles.meta}>{formatUsd(list.total)} in all</span>}
+          aside={<span className={styles.meta}>{amount(list.total)} in all</span>}
         >
           <ul className={styles.list}>
             {list.priced.map((e) => (
