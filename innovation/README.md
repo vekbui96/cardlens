@@ -196,6 +196,27 @@ that cannot touch anything live:
 - Proof run: `run-loop.ps1 -DryRun -PreviewProof -PreviewPr <pr> -PreviewIssue <issue> [-PreviewPostTo <pr>]` runs
   one preview + QA round for an existing loop PR and posts only to `-PreviewPostTo` (as an agent comment).
 
+### Independent review and lessons (`options.prReview`, `LESSONS.md`; Ve, 2026-12-03)
+
+- **Review before the merge.** Every user-facing PR (front end or server) that is green on CI ends its build session
+  at `LOOP-PR-READY`. Before the preview, the runner gives a FRESH session with NO tools (`prreview` in sessions.json,
+  Sonnet, 3 turns, $0.60 cap, 12 a day) the issue, its acceptance criteria, the lessons and the diff
+  (`git diff origin/main...head`, without package-lock.json and images), and takes one JSON verdict back
+  (pr-review.ps1). Findings are posted on the PR. A **blocking** finding (a real bug, security or data problem, not
+  doing what the issue asks, scope creep, a control the glasses cannot reach) stops the merge and becomes the build's
+  ONE fix round (shared with preview QA); the reviewer checks the new head, and a second block is `loop:failed`
+  class `review` with the PR left open. Notes never block. A review that cannot run or returns garbage is
+  `unverified` and never blocks. Not reviewed: tests/docs/loop-only PRs and diffs over 1500 changed lines or 120 KB
+  (noted on the PR). merge-pr.ps1 refuses (`PR-REVIEW`) while the review of the exact head is missing or blocks.
+  Measured on #398 (229 changed lines): 1 turn, 16 s, about 12k tokens in and 1.5k out, $0.06.
+- **Lessons.** `LESSONS.md` holds one line per lesson from the loop's own failures, newest first, at most 40.
+  Every build, fix and merge session gets the valid lines in its header (from main), framed as context under the
+  hard rules; the reviewer gets them too. A build session that understood a failure's root cause prints
+  `LOOP-LESSON: [area] <lesson>`. After Phase A the runner validates those lines (format, length, no links, mentions
+  or markers, nothing that reads like skipping a safeguard) and opens ONE pull request per run on `LESSONS.md`
+  (`loop/lessons-<run>`; while one is open, new lessons go onto it). `innovation/` is protected, so you merge it:
+  no lesson reaches a prompt without you reading it. test-pr-review.ps1 fails if a line on main is invalid.
+
 ### Resource limits: one test browser at a time (Ve, 2026-11-24)
 
 server-pc also runs the CardLens API, recognition, the contact API, the hub and the Target stock checker, so every
