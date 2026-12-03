@@ -15,6 +15,7 @@ import { useLibrary } from "../../../app/LibraryProvider.tsx";
 import { useSetView } from "../../../hooks/useSetView.ts";
 import { RARITY_FILTERS } from "../../../features/results/rarityFilters.ts";
 import { BINDER_PAGE_SIZE } from "../../../models/binder.ts";
+import { ChaseSetToggle } from "./ChaseSetToggle.tsx";
 import { CopyMissingList } from "./CopyMissingList.tsx";
 import { FinishLine } from "./FinishLine.tsx";
 import { SetPocket } from "./SetPocket.tsx";
@@ -143,6 +144,10 @@ export function SetCardsScreen({ setId, setName }: { setId: string; setName: str
         />
 
         <FinishLine slots={slots} priceFor={priceFor} settled={settled} />
+
+        <Row gap={2} wrap>
+          <ChaseSetToggle setId={setId} />
+        </Row>
 
         <Notices
           printingsKnown={view.printings !== null}
