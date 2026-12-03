@@ -238,6 +238,27 @@ test.describe("want list @visual", () => {
     await expect(page).toHaveScreenshot("wantlist-shopping-set.png", { fullPage: true });
   });
 
+  test("the shopping view after coming back from a card", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    const headline = "To finish: 5 cards missing across 3 sets, 3 priced, about $378.42, 2 unpriced";
+    await expect(page.getByTestId("want-headline")).toHaveText(headline);
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await page.getByLabel("Shopping budget (USD)").fill("350");
+    await page.getByRole("checkbox").first().check();
+    await page.getByRole("main").getByRole("link", { name: /Unpriced/ }).first().click();
+    await expect(page).toHaveURL(/#\/card\//);
+    // Count, not visibility: while the card screen's chunk loads, Suspense only hides the Want list.
+    await expect(page.getByTestId("want-headline")).toHaveCount(0);
+    await page.goBack();
+    await expect(page.getByTestId("want-headline")).toHaveText(headline);
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-shopping-return.png", { fullPage: true });
+  });
+
   test("a chased set with no owned cards", async ({ page }) => {
     await seedWantList(page);
     await seedChased(page);
