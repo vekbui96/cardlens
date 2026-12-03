@@ -22,10 +22,16 @@ const CONCURRENT = 4;
 export function WantedCards({
   cardIds,
   onResolved,
+  onRetryReady,
+  onPending,
 }: {
   cardIds: readonly string[];
   /** Told each card's name and cheapest price once they are known, or null if it would not load. */
   onResolved?: (cardId: string, entry: ShoppingEntry | null) => void;
+  /** Handed the retry of a card that would not load. */
+  onRetryReady?: (cardId: string, retry: () => void) => void;
+  /** Told whether a card is being fetched, a retry included. */
+  onPending?: (cardId: string, pending: boolean) => void;
 }) {
   const [done, setDone] = useState<ReadonlySet<string>>(() => new Set());
   const onDone = useCallback((cardId: string) => {
@@ -43,7 +49,13 @@ export function WantedCards({
         {cardIds.map((cardId, i) => (
           <li key={cardId}>
             {i < reach ? (
-              <WantedRow cardId={cardId} onDone={onDone} onResolved={onResolved} />
+              <WantedRow
+                cardId={cardId}
+                onDone={onDone}
+                onResolved={onResolved}
+                onRetryReady={onRetryReady}
+                onPending={onPending}
+              />
             ) : (
               <span className={styles.skeleton} />
             )}
@@ -58,10 +70,14 @@ function WantedRow({
   cardId,
   onDone,
   onResolved,
+  onRetryReady,
+  onPending,
 }: {
   cardId: string;
   onDone: (cardId: string) => void;
   onResolved?: (cardId: string, entry: ShoppingEntry | null) => void;
+  onRetryReady?: (cardId: string, retry: () => void) => void;
+  onPending?: (cardId: string, pending: boolean) => void;
 }) {
   const details = useCardDetails(cardId);
   const card = details.data;
@@ -87,6 +103,12 @@ function WantedRow({
     }
   }
   const pending = card ? price === undefined && printings.isLoading : !details.isError;
+
+  // Every render, so the registered retry always sees the current query.
+  useEffect(() => {
+    if (!card && details.isError) onRetryReady?.(cardId, () => void details.refetch());
+  });
+  useEffect(() => onPending?.(cardId, pending), [onPending, cardId, pending]);
 
   const cardName = card?.name;
   useEffect(() => {
