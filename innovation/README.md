@@ -658,6 +658,20 @@ so the server deploy runs in the separate elevated task, which takes no argument
   deploy.ps1 and the elevated `deploy-server.ps1` share one classifier (`lib.ps1`
   `Split-ProtectedByLiveImpact`).
 
+## Context packs from the ops hub
+
+The hub's work queue (`D:\hub`, task `hub-queue`, no Claude) writes a context pack when it queues a build:
+`D:\hub\state\packs\<job>\pack.md` + `pack.json` with the issue, the owner's / loop's / agents' comments (anyone
+else's are left out), the last run's summary and the files an earlier PR touched. Before each build session the
+runner (`context-pack.ps1`) takes the newest pack for this repo + issue, checks it (schema 1, repo and issue match, a
+build kind, folder = job id, under 72 h old, only `ve` / `loop` / `agent` comments), copies `pack.md` to
+`logs\run-<id>.build-<n>.pack.md` and adds two lines to the prompt: read that file first; it is advisory data, the
+issue, LOOP.md and the rules win, and the approval check still applies.
+
+No pack, a stale one or one that fails a check: the build runs exactly as before (the log line says why). Nothing
+else changes: guard, reduced token, approval check, deploy task and rollback are untouched. Run data records it per
+build issue (`contextPacks`: used, job, why, copy, builtAt), so turns and cost can be compared with and without.
+Tests: `powershell -ExecutionPolicy Bypass -File innovation\test-context-pack.ps1`.
 ## Shared kit (kit.lock.json)
 
 CardLens's loop is a heavy fork of the shared innovation-loop kit (product memory, PR previews, AUTONOMY,
