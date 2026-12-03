@@ -231,7 +231,7 @@ Check ((@(Select-UiPreferences $prefs) | ForEach-Object { $_.id }) -join ',' -eq
 
 # ---- config, caps, precheck ------------------------------------------------------------------------------------------------
 $cfg = Get-SessionConfig ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'sessions.json')) | ConvertFrom-Json)
-Check ($cfg.qa.model -like 'claude-sonnet*' -and [int]$cfg.qa.maxTurns -eq 25 -and [double]$cfg.qa.maxBudgetUsd -eq 0.5) 'sessions.json: qa is Sonnet, 25 turns, $0.50'
+Check ($cfg.qa.model -like 'claude-haiku*' -and $cfg.qa.previewModel -like 'claude-sonnet*' -and [int]$cfg.qa.maxTurns -eq 25 -and [double]$cfg.qa.maxBudgetUsd -eq 0.5) 'sessions.json: live qa Haiku, preview qa Sonnet (2026-12-03), 25 turns, $0.50'
 Check ($cfg.ux.model -like 'claude-sonnet*' -and [int]$cfg.ux.maxTurns -eq 25 -and [double]$cfg.ux.maxBudgetUsd -eq 0.5) 'sessions.json: ux is Sonnet, 25 turns, $0.50'
 $opts = Get-LoopOptions ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'sessions.json')) | ConvertFrom-Json)
 Check ($opts.Contains('qaUx') -and [int]$opts.uxStaleDays -eq 30 -and [int]$opts.uxSampleDays -eq 7) 'sessions.json: options.qaUx and the sample settings exist'
