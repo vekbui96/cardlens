@@ -190,6 +190,21 @@ test.describe("want list @visual", () => {
     await expect(page).toHaveScreenshot("wantlist-shopping.png", { fullPage: true });
   });
 
+  test("the shopping view filtered to one set", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    await expect(page.getByTestId("want-headline")).toHaveText(
+      "To finish: 5 cards missing across 3 sets, 3 priced, about $378.42, 2 unpriced",
+    );
+    await page.getByRole("main").getByLabel("Set").selectOption("base1");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await expect(page.getByRole("button", { name: "Copy shopping list" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-shopping-set.png", { fullPage: true });
+  });
+
   test("a chased set with no owned cards", async ({ page }) => {
     await seedWantList(page);
     await seedChased(page);
