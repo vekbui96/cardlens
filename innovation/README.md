@@ -252,8 +252,8 @@ job keeps each one's context small: on 2026-11-16 one long session doing two bui
 1. **Phase A (build), up to two issues, one session each, one after another.** Takes the oldest open
    `loop:proposal` + `approved` issue whose approval really came from you (`check-approval.ps1`, against the issue's event history). Posts a plan,
    builds on `loop/<issue>-<slug>` in its own clone, runs the local gates (`test-gate.ps1`: `npm ci` +
-   the Playwright browser, Prettier, `npm run verify`, a Pages-style build; Linux visual baselines via Docker
-   when UI changed), opens a PR, waits for CI with ONE `wait-ci.ps1` call (it blocks until CI is done and prints one PASS / FAIL
+   the Playwright browser, Prettier, `npm run verify`, a Pages-style build; Linux visual baselines via Docker on the docker-host VM
+   (`ssh://docker-host`) when UI changed), opens a PR, waits for CI with ONE `wait-ci.ps1` call (it blocks until CI is done and prints one PASS / FAIL
    line with the failed jobs and their log tails, instead of the session polling turn by turn), and merges
    it with `merge-pr.ps1` only when all three CI jobs
    (Typecheck/Lint/Unit/Build, Playwright E2E, v2 Visual Regression) are completed + success on the PR's
@@ -624,13 +624,28 @@ so the server deploy runs in the separate elevated task, which takes no argument
   reverted main: #145, #320 and #327 were working builds rolled back that way, #294 merged a string the live
   check never found.
 - **Server**, only when `server/`, a `tsconfig.node.json` shared file, `package.json` or the lockfile
-  changed between the live HEAD and the merge: snapshot all of `D:\services\data` to
-  `D:\services\backups\predeploy-<stamp>.zip` (newest 10 kept), record PREV, `git reset --hard <merge>` in
-  `D:\services\cardlens`; if dependencies changed, stop the service, `node_modules` -> `node_modules.prev`,
-  `npm.cmd ci` (never `--omit=dev`); restart; verify health on repeated checks with a stable node pid (NSSM's
-  auto-restart can hide a crash loop), catalog + printings GETs with retries (pokemontcg.io fails ~25%),
-  Funnel. Rollback: reset to PREV, restore `node_modules.prev`, restart, re-verify, then revert main.
-  **Data is never restored automatically**; the snapshot zip is named in the logs.
+  changed between the live HEAD and the merge: snapshot `D:\services\data` (the SQLite store `cardlens.db` as a
+  `VACUUM INTO` copy `D:\services\backups\predeploy-<stamp>.db` made by the live checkout's store tool, because
+  the service holds the file open; every other file in `predeploy-<stamp>.zip`; newest 10 of each kept), record
+  PREV and the layout, `git reset --hard <merge>` in `D:\services\cardlens`; if dependencies changed, stop the
+  service(s), `node_modules` -> `node_modules.prev`, `npm.cmd ci` (never `--omit=dev`); restart; verify health
+  on repeated checks with a stable node pid (NSSM's auto-restart can hide a crash loop), catalog + printings
+  GETs with retries (pokemontcg.io fails ~25%), Funnel. Rollback: reset to PREV, restore `node_modules.prev`,
+  restart, re-verify, then revert main. **Data is never restored automatically**; the snapshot zip and .db
+  are named in the logs.
+- **Two server layouts (2026-12-02, option C).** `lib.ps1 Get-ServerLayout` decides at each deploy: **single**
+  (only `cardlens`, role `all`, 8787) or **split** (`cardlens-public` exists and is not Disabled: `cardlens` =
+  role owner on 8787, `cardlens-public` = role public on 8789, both running the live checkout, Funnel :8443
+  path-routed). Split: stop public then owner, start/restart owner then public (only the owner migrates; public
+  refuses an older schema); verify each process's health with its own `role` and a stable pid, the catalog and
+  printings smoke on public (the owner does not serve them), Funnel health and an owner route answering 401
+  without a token through Funnel. The deploy records the layout and the rollback restarts and verifies the
+  same services. Switching layouts is Ve's elevated script, never the loop; disabling `cardlens-public` puts
+  the loop back on the single layout. Tests: `test-server-layout.ps1`.
+- **Schema changes are never the loop's.** The SQLite store, its migrations and transfer/backup tool, the role
+  split and request security (`server/sqlite.ts`, `storeTransfer.ts`, `storeStorage.ts`, `stores.ts`,
+  `server/tools/**`, `roles.ts`, `security.ts`) are protected paths: older code refuses a newer schema, so a
+  migration could not be rolled back by resetting the code.
 - **The live-server gap.** Pages-only deploys never move `D:\services\cardlens`, so main runs ahead of the
   live checkout with every front-end merge, and the next server deploy resets live across all of it. In
   that gap (commits already on main) the loop refuses only protected paths the server actually runs: the
@@ -672,7 +687,7 @@ Order and reasons: `D:\projects\plans\2026-12-02-server-architecture\phase4\loop
 | `...\state\`                                                             | merge, deploy and rollback records; `spec\` checklist comment ids                 |
 | `C:\ProgramData\innovation-loop-cardlens\logs\`                          | elevated logs (`elevated-task`, `deploy-server`, `rollback-server`)               |
 | `C:\ProgramData\innovation-loop-cardlens\state\server-last-deploy.json`  | PREV / target of the last server deploy                                           |
-| `D:\services\backups\predeploy-*.zip`                                    | data snapshots taken before each server deploy                                    |
+| `D:\services\backups\predeploy-*.zip` / `.db`                            | data snapshots taken before each server deploy (zip; the SQLite store as .db)     |
 
 ## Rolling back by hand
 

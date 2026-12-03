@@ -54,8 +54,16 @@ $script:DataDir        = 'D:\services\data'          # irreplaceable; only ever 
 $script:BackupDir      = 'D:\services\backups'       # predeploy-<stamp>.zip are the loop's; nothing else is touched
 $script:ServiceName    = 'cardlens'
 $script:ApiLocal       = 'http://127.0.0.1:8787'
+# Option C split (2026-12-02 plan, phase3\cardlens-split.md): `cardlens` becomes role owner (8787) and a second NSSM
+# service `cardlens-public` (role public, 8789, no tokens) runs from the same live checkout; Funnel :8443 routes the
+# owner prefixes to 8787 and everything else to 8789. Get-ServerLayout decides at deploy time which layout is live.
+$script:PublicServiceName = 'cardlens-public'
+$script:ApiPublicLocal    = 'http://127.0.0.1:8789'
+$script:StoreDbName       = 'cardlens.db'   # SQLite store (CARDLENS_STORE=sqlite); held open by the service(s)
 $script:ApiFunnel      = 'https://server-pc.tail0e4194.ts.net:8443'
 $script:RecognitionUrl = 'http://127.0.0.1:8200'
+# Docker engine for the Linux visual baselines (update-snapshots.ps1): the docker-host VM over SSH (alias in ~\.ssh\config).
+$script:SnapshotDockerHost = 'ssh://docker-host'
 $script:DeployTaskName = 'innovation-loop-cardlens-deploy'
 $script:RequestPath    = Join-Path $script:LoopHome 'elevated\request.json'
 $script:ResultDir      = Join-Path $script:ElevHome 'results'
@@ -86,6 +94,12 @@ $script:ProtectedPathPatterns = @(
     '^\.github/', '^\.claude/', '^innovation/', '(^|/)\.env', '^public/card-index/',
     '^src/scan/phash\.ts$', '^src/storage/printings\.ts$', '^src/storage/binders\.ts$', '^src/models/binderParse\.ts$',
     '^src/storage/caches\.ts$', '^server/targetBot\.ts$', '^server/collectionStore\.ts$', '^server/binderStore\.ts$',
+    # The SQLite store (2026-12-02): schema and migrations (a rollback to code older than the schema is refused
+    # at boot, so a migration can never be rolled back by the loop), the JSON<->SQLite transfer and backup tool
+    # the pre-deploy snapshot runs, and the public/owner role split and request security (which process may
+    # serve or write what).
+    '^server/sqlite\.ts$', '^server/storeTransfer\.ts$', '^server/storeStorage\.ts$', '^server/stores\.ts$',
+    '^server/tools/', '^server/roles\.ts$', '^server/security\.ts$',
     '^scripts/build-card-index\.mjs$', '^playwright\.config\.ts$', '^render\.yaml$', '^netlify\.toml$', '^vercel\.json$'
 )
 
@@ -463,10 +477,155 @@ function Read-State { param([string]$Name) return (Read-JsonFile -Path (Join-Pat
 # Server side (used by deploy-server.ps1 / rollback-server.ps1, elevated)
 # ======================================================================================
 
+# ---- layout: one process (role all) or the option C split (owner + public) ---------------------------------
+# Pure rule (tested in test-server-layout.ps1): split only when the public service exists AND is not Disabled.
+# A Stopped-but-enabled public service is still the split layout (the deploy starts it and must verify it): the
+# Funnel routes non-owner paths to it, so treating it as absent would deploy and verify half the server.
+function Resolve-ServerLayout {
+    param([AllowNull()][string]$PublicStartType)
+    if (-not $PublicStartType -or $PublicStartType -eq 'Disabled') { return 'single' }
+    return 'split'
+}
+function Get-ServerLayout {
+    $svc = Get-Service -Name $script:PublicServiceName -ErrorAction SilentlyContinue
+    $st = $null; if ($svc) { $st = "$($svc.StartType)" }
+    return (Resolve-ServerLayout -PublicStartType $st)
+}
+# Services in START order: the owner first (it alone migrates the schema; public refuses a schema older than its
+# code), then public. Stop in the reverse order.
+function Get-ServerServices {
+    param([ValidateSet('single', 'split')][string]$Layout)
+    if ($Layout -eq 'split') { return @($script:ServiceName, $script:PublicServiceName) }
+    return @($script:ServiceName)
+}
+# What each layout must answer (local health per process; where the catalog smoke runs: the owner role does not
+# serve /api/catalog or /api/printings, so in the split layout those go to the public process).
+function Get-ServerChecks {
+    param([ValidateSet('single', 'split')][string]$Layout)
+    if ($Layout -eq 'split') {
+        return [pscustomobject]@{
+            Health  = @(
+                [pscustomobject]@{ Service = $script:ServiceName; Url = $script:ApiLocal; Role = 'owner' },
+                [pscustomobject]@{ Service = $script:PublicServiceName; Url = $script:ApiPublicLocal; Role = 'public' })
+            Catalog = $script:ApiPublicLocal
+        }
+    }
+    return [pscustomobject]@{ Health = @([pscustomobject]@{ Service = $script:ServiceName; Url = $script:ApiLocal; Role = '' }); Catalog = $script:ApiLocal }
+}
+# Health body check: {"ok":true}; in a split role the body also names the role, which must be the expected one
+# (a public process answering on the owner port means the env split is wrong).
+function Test-HealthBody {
+    param([string]$Body, [string]$Role = '')
+    if ($Body -notmatch '"ok"\s*:\s*true') { return $false }
+    if ($Role) { return ($Body -match ('"role"\s*:\s*"' + [regex]::Escape($Role) + '"')) }
+    return $true
+}
+
+function Stop-ServerServices {
+    param([string[]]$Services)
+    $order = @($Services); [array]::Reverse($order)
+    foreach ($s in $order) {
+        Stop-Service -Name $s -Force
+        if (-not (Wait-ServiceState -Name $s -State 'Stopped' -TimeoutSec 90)) { throw "service $s did not stop" }
+    }
+}
+function Start-ServerServices {
+    param([string[]]$Services)
+    foreach ($s in $Services) {
+        Start-Service -Name $s
+        if (-not (Wait-ServiceState -Name $s -State 'Running' -TimeoutSec 90)) { throw "service $s did not reach Running" }
+    }
+}
+# Restart owner, wait for it, then public: public must never start on code newer than the schema the owner left.
+function Restart-ServerServices {
+    param([string[]]$Services)
+    foreach ($s in $Services) {
+        Restart-Service -Name $s -Force
+        if (-not (Wait-ServiceState -Name $s -State 'Running' -TimeoutSec 90)) { throw "service $s did not reach Running" }
+        if ($s -eq $script:ServiceName -and $Services.Count -gt 1) {
+            $deadline = (Get-Date).AddSeconds(60)
+            while ((Get-Date) -lt $deadline) { $h = Invoke-Http -Url "$($script:ApiLocal)/api/health" -TimeoutSec 5; if ($h.Status -eq 200) { break }; Start-Sleep -Seconds 2 }
+        }
+    }
+}
+
+# ---- pre-deploy data snapshot ------------------------------------------------------------------------------
+# Since the SQLite cutover (2026-12-02) the service holds cardlens.db (+ -wal/-shm) open: a plain zip of the data
+# dir fails on them (sharing violation: the service has the file open for writing, a zip opens it share-read), and
+# a raw copy of a live WAL database could be torn anyway. Pure split (tested): the database files at the top of the
+# data dir are left out of the zip; the database gets a VACUUM INTO copy from the live checkout's store tool.
+function Get-DataSnapshotPlan {
+    param([string]$DataDir, [string[]]$Files, [string]$DbName = $script:StoreDbName)
+    $root = $DataDir.TrimEnd('\')
+    $dbRx = '^' + [regex]::Escape($DbName) + '(-wal|-shm|-journal)?$'
+    $zip = New-Object System.Collections.ArrayList; $db = New-Object System.Collections.ArrayList
+    foreach ($f in @($Files | Where-Object { $_ })) {
+        $dir = Split-Path -Parent $f; $leaf = Split-Path -Leaf $f
+        if ($dir.TrimEnd('\') -ieq $root -and $leaf -match $dbRx) { [void]$db.Add($f) } else { [void]$zip.Add($f) }
+    }
+    $main = Join-Path $root $DbName
+    return [pscustomobject]@{ ZipFiles = @($zip); DbFiles = @($db); HasDb = (@($db | Where-Object { $_ -ieq $main }).Count -gt 0); DbPath = $main }
+}
+
+# VACUUM INTO with the live checkout's store tool (tsx; same as phase0\cardlens-apply.ps1). A reader: safe while the
+# service runs. The tool reopens and checks the copy and prints `RESULT {"ok":true,...}` as its last line.
+function Invoke-StoreBackup {
+    param([string]$Db, [string]$Out)
+    $cli = Join-Path $script:LiveDir 'server\tools\store-cli.ts'
+    $tsx = Join-Path $script:LiveDir 'node_modules\tsx\dist\cli.mjs'
+    if (-not (Test-Path -LiteralPath $cli) -or -not (Test-Path -LiteralPath $tsx)) { Write-Log "store tool missing ($cli / $tsx)" 'ERROR'; return $false }
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $script:NodeExe
+    $psi.Arguments = (@($tsx, $cli, 'backup', '--db', $Db, '--out', $Out) | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $psi.WorkingDirectory = $script:LiveDir
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $stdout = $p.StandardOutput.ReadToEnd()
+    if (-not $p.WaitForExit(300000)) { try { $p.Kill() } catch { }; Write-Log 'store backup timed out after 5 min' 'ERROR'; return $false }
+    $err = $errTask.Result
+    $line = @($stdout -split "`r?`n" | Where-Object { $_ -like 'RESULT *' } | Select-Object -Last 1)
+    $ok = $false
+    if ($line.Count -and $line[0]) { try { $ok = [bool](($line[0].Substring(7) | ConvertFrom-Json).ok) } catch { $ok = $false } }
+    if (-not $ok -or $p.ExitCode -ne 0) { Write-Log "store backup failed (exit $($p.ExitCode)): $("$err".Trim())" 'ERROR'; return $false }
+    return (Test-Path -LiteralPath $Out)
+}
+
+# Snapshot the data dir: <base>.zip (every file but the live database) + <base>.db (VACUUM INTO) when there is a
+# database. Returns @{ Zip; Db; Entries }. Throws on any failure (the caller then changes nothing).
+function New-DataSnapshot {
+    param([string]$DataDir, [string]$BackupDir, [string]$Stamp)
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $dataFull = (Get-Item -LiteralPath $DataDir).FullName.TrimEnd('\')
+    $all = @(Get-ChildItem -LiteralPath $dataFull -Recurse -File | ForEach-Object { $_.FullName })
+    $plan = Get-DataSnapshotPlan -DataDir $dataFull -Files $all
+    $dbOut = $null
+    if ($plan.HasDb) {
+        $dbOut = Join-Path $BackupDir "predeploy-$Stamp.db"
+        if (-not (Invoke-StoreBackup -Db $plan.DbPath -Out $dbOut)) { throw "VACUUM INTO snapshot of $($plan.DbPath) failed" }
+    } elseif ($plan.DbFiles.Count -gt 0) {
+        throw "found $($plan.DbFiles -join ', ') without $($plan.DbPath); refusing to guess"
+    }
+    $zip = Join-Path $BackupDir "predeploy-$Stamp.zip"
+    $z = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($f in $plan.ZipFiles) {
+            $rel = $f.Substring($dataFull.Length + 1).Replace('\', '/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $f, $rel, [IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally { $z.Dispose() }
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try { $entries = @($z.Entries | Where-Object { $_.Name }).Count } finally { $z.Dispose() }
+    if ($entries -lt $plan.ZipFiles.Count) { throw "snapshot has $entries files, data dir has $($plan.ZipFiles.Count) (database excluded)" }
+    return [pscustomobject]@{ Zip = $zip; Db = $dbOut; Entries = $entries }
+}
+
 function Get-ServiceChildPid {
     # NSSM's own pid is stable across app restarts; the node child's is not. A changing child pid during
     # verification means NSSM restarted a crashing app (AppExit Restart, 5s), which a single health check misses.
-    $svc = Get-CimInstance Win32_Service -Filter "Name='$($script:ServiceName)'"
+    param([string]$Name = $script:ServiceName)
+    $svc = Get-CimInstance Win32_Service -Filter "Name='$Name'"
     if (-not $svc -or -not $svc.ProcessId) { return 0 }
     $child = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($svc.ProcessId)" | Where-Object { $_.Name -match '^node' })
     if ($child.Count -gt 0) { return [int]$child[0].ProcessId }
@@ -487,32 +646,43 @@ function Wait-ServiceState {
 #  - Funnel /api/health (retried)
 #  - recognition /health: informational only (the loop never restarts or changes recognition)
 function Test-Server {
-    param([int]$StartupTimeoutSec = 90, [int]$StableChecks = 6, [int]$CheckIntervalSec = 10)
+    # -Layout: single (role all on 8787) or split (owner 8787 + public 8789); default = what is live now.
+    param([int]$StartupTimeoutSec = 90, [int]$StableChecks = 6, [int]$CheckIntervalSec = 10, [string]$Layout = '')
+    if (-not $Layout) { $Layout = Get-ServerLayout }
+    $checks = Get-ServerChecks -Layout $Layout
+    Write-Log "verify layout: $Layout ($(@($checks.Health | ForEach-Object { "$($_.Service)=$($_.Url)" }) -join ', '); catalog via $($checks.Catalog))"
     $deadline = (Get-Date).AddSeconds($StartupTimeoutSec)
-    $up = $false
-    while ((Get-Date) -lt $deadline) {
-        $h = Invoke-Http -Url "$($script:ApiLocal)/api/health" -TimeoutSec 10
-        if ($h.Status -eq 200 -and $h.Body -match '"ok"\s*:\s*true') { $up = $true; break }
-        Start-Sleep -Seconds 3
+    foreach ($c in $checks.Health) {
+        $up = $false
+        while ((Get-Date) -lt $deadline) {
+            $h = Invoke-Http -Url "$($c.Url)/api/health" -TimeoutSec 10
+            if ($h.Status -eq 200 -and (Test-HealthBody -Body $h.Body -Role $c.Role)) { $up = $true; break }
+            Start-Sleep -Seconds 3
+        }
+        if (-not $up) { Write-Log "$($c.Service): $($c.Url)/api/health never reported ok$(if ($c.Role) { " with role $($c.Role)" }) (last: $($h.Status) $($h.Body))" 'ERROR'; return $false }
     }
-    if (-not $up) { Write-Log 'local /api/health never reported ok' 'ERROR'; return $false }
 
-    $pid0 = Get-ServiceChildPid
-    Write-Log "health ok; node child pid $pid0; watching for $($StableChecks * $CheckIntervalSec)s"
+    $pids0 = @{}
+    foreach ($c in $checks.Health) { $pids0[$c.Service] = Get-ServiceChildPid -Name $c.Service }
+    Write-Log "health ok; node child pids $(@($pids0.Keys | ForEach-Object { "$_=$($pids0[$_])" }) -join ' '); watching for $($StableChecks * $CheckIntervalSec)s"
     for ($i = 1; $i -le $StableChecks; $i++) {
         Start-Sleep -Seconds $CheckIntervalSec
-        $st = (Get-Service -Name $script:ServiceName).Status
-        $h = Invoke-Http -Url "$($script:ApiLocal)/api/health" -TimeoutSec 10
-        $p = Get-ServiceChildPid
-        Write-Log "check $i/${StableChecks}: service=$st health=$($h.Status) pid=$p"
-        if ("$st" -ne 'Running') { Write-Log "service is $st" 'ERROR'; return $false }
-        if (-not ($h.Status -eq 200 -and $h.Body -match '"ok"\s*:\s*true')) { Write-Log "health failed: $($h.Status) $($h.Body)" 'ERROR'; return $false }
-        if ($pid0 -and $p -and $p -ne $pid0) { Write-Log "node pid changed ${pid0} -> ${p}: NSSM restarted a crashing app" 'ERROR'; return $false }
+        foreach ($c in $checks.Health) {
+            $st = (Get-Service -Name $c.Service).Status
+            $h = Invoke-Http -Url "$($c.Url)/api/health" -TimeoutSec 10
+            $p = Get-ServiceChildPid -Name $c.Service
+            $pid0 = $pids0[$c.Service]
+            Write-Log "check $i/${StableChecks}: $($c.Service) service=$st health=$($h.Status) pid=$p"
+            if ("$st" -ne 'Running') { Write-Log "$($c.Service) is $st" 'ERROR'; return $false }
+            if (-not ($h.Status -eq 200 -and (Test-HealthBody -Body $h.Body -Role $c.Role))) { Write-Log "$($c.Service) health failed: $($h.Status) $($h.Body)" 'ERROR'; return $false }
+            if ($pid0 -and $p -and $p -ne $pid0) { Write-Log "$($c.Service) node pid changed ${pid0} -> ${p}: NSSM restarted a crashing app" 'ERROR'; return $false }
+        }
     }
 
+    $api = $checks.Catalog
     $catalogOk = $false; $setId = $null; $setName = $null
     for ($i = 0; $i -lt 6 -and -not $catalogOk; $i++) {
-        $c = Invoke-Http -Url "$($script:ApiLocal)/api/catalog/sets?pageSize=1" -TimeoutSec 30
+        $c = Invoke-Http -Url "$api/api/catalog/sets?pageSize=1" -TimeoutSec 30
         if ($c.Status -eq 200) {
             try { $j = $c.Body | ConvertFrom-Json; $setId = @($j.data)[0].id; $setName = @($j.data)[0].name } catch { }
             if ($setId) { $catalogOk = $true; break }
@@ -526,7 +696,7 @@ function Test-Server {
     # being down is not this deploy's fault. 0 / 400 / 500 mean the route itself is broken.
     $printOk = $false; $printStatus = 0
     for ($i = 0; $i -lt 4 -and -not $printOk; $i++) {
-        $pr = Invoke-Http -Url "$($script:ApiLocal)/api/printings/$([uri]::EscapeDataString($setId))?name=$([uri]::EscapeDataString("$setName"))" -TimeoutSec 60
+        $pr = Invoke-Http -Url "$api/api/printings/$([uri]::EscapeDataString($setId))?name=$([uri]::EscapeDataString("$setName"))" -TimeoutSec 60
         $printStatus = $pr.Status
         if ($pr.Status -eq 200 -and $pr.Body.Length -gt 2) { $printOk = $true } else { Write-Log "printings/$setId attempt $($i + 1): $($pr.Status) $($pr.Body.Substring(0, [Math]::Min(80, $pr.Body.Length)))" 'WARN'; Start-Sleep -Seconds 10 }
     }
@@ -535,12 +705,25 @@ function Test-Server {
         else { Write-Log "printings/$setId failed on every attempt ($printStatus)" 'ERROR'; return $false }
     }
 
+    # Funnel: /api/health (public process in the split layout) and, in the split layout, an owner route without a
+    # token must answer 401 through the same origin (proves the path routing reaches the owner; GET, no token, no
+    # write). A 404 there means the owner prefixes are routed to the public process.
     $funnelOk = $false
     for ($i = 0; $i -lt 6 -and -not $funnelOk; $i++) {
         $f = Invoke-Http -Url "$($script:ApiFunnel)/api/health" -TimeoutSec 20
         if ($f.Status -eq 200 -and $f.Body -match '"ok"\s*:\s*true') { $funnelOk = $true } else { Start-Sleep -Seconds 10 }
     }
     if (-not $funnelOk) { Write-Log 'funnel /api/health failed' 'ERROR'; return $false }
+    if ($Layout -eq 'split') {
+        $ownerOk = $false; $os = 0
+        for ($i = 0; $i -lt 4 -and -not $ownerOk; $i++) {
+            $o = Invoke-Http -Url "$($script:ApiFunnel)/api/collection" -TimeoutSec 20
+            $os = $o.Status
+            if ($o.Status -eq 401) { $ownerOk = $true } else { Start-Sleep -Seconds 5 }
+        }
+        if (-not $ownerOk) { Write-Log "funnel /api/collection without a token answered $os, expected 401 from the owner (path routing?)" 'ERROR'; return $false }
+        Write-Log 'funnel routes the owner prefix to the owner (401 without a token)'
+    }
 
     try {
         $rec = Invoke-Http -Url "$($script:RecognitionUrl)/health" -TimeoutSec 10
@@ -550,8 +733,10 @@ function Test-Server {
         else { Write-Log "recognition ok: cards=$($recJson.cards) indexVersion=$($recJson.indexVersion)" }
     } catch { Write-Log "recognition health not readable: $_ (informational)" 'WARN' }
 
-    if ((Get-ServiceChildPid) -ne $pid0) { Write-Log 'node pid changed during the smoke checks' 'ERROR'; return $false }
-    Write-Log 'server verification passed'
+    foreach ($c in $checks.Health) {
+        if ((Get-ServiceChildPid -Name $c.Service) -ne $pids0[$c.Service]) { Write-Log "$($c.Service) node pid changed during the smoke checks" 'ERROR'; return $false }
+    }
+    Write-Log "server verification passed ($Layout)"
     return $true
 }
 

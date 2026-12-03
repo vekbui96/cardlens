@@ -87,6 +87,12 @@ $g = Gap @('public/card-index/latest.json')
 Check ($g.Refuse.Count -eq 1) 'gap: card index (recognition reads it from the live checkout) -> refuse'
 $g = Gap @('server/targetBot.ts')
 Check ($g.Refuse.Count -eq 1) 'gap: Target bot route -> refuse'
+# the SQLite store, its tool, the role split and request security are protected (2026-12-02) and change what the server runs
+$newProt = @('server/sqlite.ts', 'server/tools/store-cli.ts', 'server/roles.ts', 'server/security.ts', 'server/storeTransfer.ts', 'server/storeStorage.ts', 'server/stores.ts')
+Check (@($newProt | Where-Object { Test-ProtectedPath $_ }).Count -eq $newProt.Count) 'protected: SQLite schema/migrations, store tool, role split, request security'
+Check (-not (Test-ProtectedPath 'server/index.ts') -and -not (Test-ProtectedPath 'server/sqlite.test.ts')) 'not protected: an ordinary server file, a test beside a protected file'
+$g = Gap @($newProt)
+Check ($g.Refuse.Count -eq $newProt.Count -and $g.Block.Count -eq $newProt.Count) "gap: those in the live-server gap -> refuse ($($g.Block -join ', '))"
 $g = Gap @('.env.production')
 Check ($g.Refuse.Count -eq 1) 'gap: .env file -> refuse'
 $g = Gap @('src/scan/phash.ts')

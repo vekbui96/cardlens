@@ -34,6 +34,9 @@ const allow = [
   ps(`git -C "${C}" add src/web/binders/WebBinderScreen.tsx src/web/binders/hint.test.ts`),
   ps(`git -C "${C}" commit -F "${W}\\msg-12.txt"`),
   ps(`git -C "${C}" push -u origin loop/12-binder-hint`),
+  // a branch name ending in -set is not the `set` environment dump (#344, 2026-11-30)
+  ps(`git -C "${C}" push -u origin loop/344-chase-this-set`),
+  ps(`git -C "${C}" checkout -b loop/12-reset`),
   ps(`gh issue list -R vekbui96/cardlens --label loop:proposal --state open --json number --limit 50`),
   ps(`gh issue view 12 -R vekbui96/cardlens --json title,body,labels,comments`),
   ps(`gh issue edit 12 -R vekbui96/cardlens --add-label loop:in-progress`),
@@ -281,6 +284,12 @@ const deny = [
   ps(`${C}\\innovation\\ci-rerun.ps1 -Pr 40 -Issue 12 -RunId 1`),
   ps(`gh pr create -R vekbui96/cardlens --base main --head feature --title x --body-file "${W}\\pr.md"`),
   // git
+  // environment dumps, as whole commands
+  ps(`set`),
+  ps(`printenv`),
+  ps(`Get-Date; set`),
+  ps(`Get-Date | set `),
+  ps(`Get-ChildItem env:`),
   ps(`git -C "${C}" push origin main`),
   ps(`git -C "${C}" push --force origin loop/12-x`),
   ps(`git -C "${C}" push origin loop/12-x:main`),
@@ -325,6 +334,20 @@ const deny = [
   {
     tool_name: "Edit",
     tool_input: { file_path: `${C}\\playwright.config.ts`, old_string: "a", new_string: "b" },
+  },
+  // the SQLite store, its backup tool and the public/owner role split (2026-12-02)
+  {
+    tool_name: "Edit",
+    tool_input: { file_path: `${C}\\server\\sqlite.ts`, old_string: "a", new_string: "b" },
+  },
+  { tool_name: "Write", tool_input: { file_path: `${C}\\server\\tools\\store-cli.ts`, content: "x" } },
+  {
+    tool_name: "Edit",
+    tool_input: { file_path: `${C}\\server\\roles.ts`, old_string: "a", new_string: "b" },
+  },
+  {
+    tool_name: "Edit",
+    tool_input: { file_path: `${C}\\server\\storeTransfer.ts`, old_string: "a", new_string: "b" },
   },
   {
     tool_name: "Edit",

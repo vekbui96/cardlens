@@ -8,7 +8,12 @@
   server-last-deploy.json, which only the elevated side can write. Refuses if the live HEAD is neither the
   recorded target nor PREV (someone else moved it). Idempotent: if the live HEAD is already PREV it only
   makes sure the right node_modules is in place, restarts if needed and verifies.
-  Data is never restored automatically: the pre-deploy snapshot zip is named in the log for Ve.
+  Data is never restored automatically: the pre-deploy snapshot (zip + VACUUM INTO .db) is named in the log for Ve.
+  Layout: restarts and verifies the services the deploy recorded (single: cardlens; split: cardlens = owner, then
+  cardlens-public); a record from before the split support has none, so the layout live now is used. Stops public
+  then owner, starts owner then public. Older code refuses a schema newer than itself: a deploy that migrated the
+  database cannot be rolled back by code alone (exit 3, Ve restores the .db snapshot); the loop never deploys a
+  schema change (server/sqlite.ts is a protected path).
   The git revert on main is done by the non-elevated side (deploy.ps1 / rollback.ps1).
 
 .EXIT CODES
@@ -29,7 +34,11 @@ try {
     if ($st.status -eq 'rolled-back') { Write-Log 'state says this deploy was already rolled back; re-verifying only' }
     $head = Get-GitValue -Repo $live -Arguments @('rev-parse', 'HEAD')
     if ($head -ne $st.targetSha -and $head -ne $st.prevSha) { throw "live HEAD $head is neither the recorded target $($st.targetSha) nor prev $($st.prevSha); refusing" }
-    Write-Log "rollback: live=$head -> prev=$($st.prevSha) (issue $($st.issue), lockChanged=$($st.lockChanged), snapshot=$($st.snapshot))"
+    $layout = "$($st.layout)"
+    if ($layout -notin @('single', 'split')) { $layout = Get-ServerLayout; Write-Log "no layout in the deploy record; using the live layout: $layout" }
+    $services = @(Get-ServerServices -Layout $layout)
+    foreach ($s in $services) { $null = Get-Service -Name $s }
+    Write-Log "rollback: live=$head -> prev=$($st.prevSha) (issue $($st.issue), lockChanged=$($st.lockChanged), layout=$layout, snapshot=$($st.snapshot) $($st.dbSnapshot))"
 } catch {
     Write-Log "precondition failed: $_" 'ERROR'
     Write-Output "ROLLBACK-SERVER PRECONDITION $_"
@@ -42,8 +51,7 @@ $nmPrev = Join-Path $live 'node_modules.prev'
 try {
     $restoreModules = ($st.lockChanged -and (Test-Path -LiteralPath $nmPrev))
     if ($restoreModules -or $head -ne $st.prevSha) {
-        Stop-Service -Name $script:ServiceName -Force
-        if (-not (Wait-ServiceState -Name $script:ServiceName -State 'Stopped' -TimeoutSec 90)) { throw 'service did not stop' }
+        Stop-ServerServices -Services $services
         Start-Sleep -Seconds 2
         Invoke-Git -Repo $live -Arguments @('reset', '--hard', $st.prevSha) | Out-Null
         if ($restoreModules) {
@@ -52,18 +60,18 @@ try {
             Rename-Item -LiteralPath $nmPrev -NewName 'node_modules'
             Write-Log "restored node_modules.prev (the failed install is at $failed)"
         }
-        Start-Service -Name $script:ServiceName
-    } elseif ((Get-Service -Name $script:ServiceName).Status -ne 'Running') {
-        Start-Service -Name $script:ServiceName
+        Start-ServerServices -Services $services
+    } else {
+        $down = @($services | Where-Object { (Get-Service -Name $_).Status -ne 'Running' })
+        if ($down.Count -gt 0) { Start-ServerServices -Services $services }
     }
-    if (-not (Wait-ServiceState -Name $script:ServiceName -State 'Running' -TimeoutSec 90)) { throw 'service did not reach Running' }
     Start-Sleep -Seconds 5
-    if (-not (Test-Server)) { throw 'restored server failed verification' }
+    if (-not (Test-Server -Layout $layout)) { throw 'restored server failed verification' }
     foreach ($d in @(Get-ChildItem -LiteralPath $live -Directory -Filter 'node_modules.failed-*' -ErrorAction SilentlyContinue)) {
         Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue
     }
 } catch {
-    Write-Log "ROLLBACK FAILED: $_ (data snapshot: $($st.snapshot))" 'ERROR'
+    Write-Log "ROLLBACK FAILED: $_ (data snapshot: $($st.snapshot) $($st.dbSnapshot))" 'ERROR'
     $st | Add-Member -NotePropertyName status -NotePropertyValue 'rollback-failed' -Force
     Save-JsonFile -Path $stateFile -Object $st
     Write-Output "ROLLBACK-SERVER FAILED $_"

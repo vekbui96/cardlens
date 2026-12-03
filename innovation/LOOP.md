@@ -71,7 +71,10 @@ are handled by the cardlens agents outside the loop and never need an issue. You
    constants (`src/scan/phash.ts`, mirrored in recognition's `judge.py`); `/api/target/*` (a real Target
    cart) and `server/targetBot.ts`; sync merge/validation rules (`src/storage/printings.ts`,
    `src/storage/binders.ts`, `src/models/binderParse.ts`, `server/collectionStore.ts`,
-   `server/binderStore.ts`); cache version bumps (`src/storage/caches.ts`: each bump costs 120-295
+   `server/binderStore.ts`); the SQLite store and its schema/migrations (`server/sqlite.ts`,
+   `server/storeTransfer.ts`, `server/storeStorage.ts`, `server/stores.ts`, `server/tools/**`: a migration
+   cannot be rolled back, older code refuses a newer schema); the public/owner role split and request
+   security (`server/roles.ts`, `server/security.ts`); cache version bumps (`src/storage/caches.ts`: each bump costs 120-295
    upstream calls per set); secrets / `.env` / NSSM env (needs `04-install-services.ps1`); Funnel; CORS
    (`ALLOWED_ORIGINS`, `CORS_STRICT`); deploy config (`render.yaml`, `netlify.toml`, `vercel.json`); the e2e
    config `playwright.config.ts` (its scratch-data paths protect live data); CI and the loop itself.
