@@ -217,6 +217,35 @@ that cannot touch anything live:
   (`loop/lessons-<run>`; while one is open, new lessons go onto it). `innovation/` is protected, so you merge it:
   no lesson reaches a prompt without you reading it. test-pr-review.ps1 fails if a line on main is invalid.
 
+### Checkpoints, step limits and run results (Ve, 2026-12-03)
+
+Contract: `D:\projects\plans\2026-12-02-server-architecture\loop-resilience-autoapprove.md` (sections A, B, C).
+
+- **Checkpoints.** Every `progress.ps1` call (`reporting.ps1 Invoke-LoopProgress`) also writes
+  `<LOOP_HOME>\state\checkpoints\<issue>.json` (steps done, current step and since when, PR, branch, head); the runner
+  adds the PR and head when a PR is ready and marks it `ended` (deployed, failed, skipped, parked, ...) when the build
+  ends. A new build of the same issue gets a `- RESUME:` header line (`checkpoints.ps1 Get-ResumePoint`, tested in
+  `test-checkpoints.ps1`): it resumes after `plan`..`preview` only while the checkpoint's PR is still open on the same
+  head; a moved head, a closed or merged PR, or steps past `branch` with no PR mean a fresh build (`RESUME: none`), and
+  the old checkpoint is kept as `<issue>.prev.json`. A build that stopped at `merge`, `deploy` or `verify` is never
+  resumed: the needs-Ve deploy-certainty path decides it. The approval is always re-checked first.
+- **Step limits.** `sessions.json` `options.stepMinutes` (approval 10, plan 20, branch 10, test 45, pr 10, ci 60,
+  preview 40 minutes; 0 turns a step's limit off; `merge`, `deploy`, `verify` never have one: their scripts own their
+  timeouts and a deploy is never killed midway). A build session's wait polls every 15 s; when the checkpoint's current
+  step has been `running` longer than its limit (counted from no earlier than the session's start), the runner kills
+  the session's process tree, logs `session <name> killed at step <step>: over its <M> min step limit` and the issue
+  goes through the unfinished-issue path as class `step-timeout`, retried once like `timeout`. The session's overall
+  timeout still applies as before.
+- **Every build ends with a result.** The runner logs `build #N ended: outcome=<x>` for every build, `parked` included,
+  and its outcome replaces a transcript's `unknown (no end marker)` in run data. A `prreview` session (one JSON reply,
+  no `LOOP-RESULT`) is judged by claude's clean exit, so a review no longer turns the run into `LOOP-RESULT: FAILED`.
+- **Look-window merge with no review.** When the `.lw` merge session hands back `LOOP-PR-READY` on the same head and
+  that head has no PR review record (it was parked before `options.prReview`), the runner runs one recheck preview
+  round, which runs the review, instead of failing the build (once per build).
+- **Goal line.** Every proposal declares `**Goal:** G1`..`G4` (LOOP.md "Proposal format"); after a proposal or PM
+  session the runner reads each opened issue back (`gate-rules.ps1 Test-ProposalGoal`) and reports a missing one as a
+  WARN and a run note (never a block).
+
 ### Resource limits: one test browser at a time (Ve, 2026-11-24)
 
 server-pc also runs the CardLens API, recognition, the contact API, the hub and the Target stock checker, so every
@@ -305,13 +334,13 @@ dir>\<session>\tool-results\` (exact shape only). Before that, #356 spent three 
    the usage metrics summary, opens the next slices of any spec you approved, then new `loop:proposal`
    issues (or one spec), up to 3.
 
-**Proposal slots (one rule everywhere).** A proposal holds one of the **5** slots while it awaits your
+**Proposal slots (one rule everywhere).** A proposal holds one of the **3** slots while it awaits your
 review: open, `loop:proposal`, and neither `approved` nor `loop:failed`. A spec awaiting review is one
 proposal (one slot); its slices take slots as they are opened, ahead of new ideas (an auto-approved slice
 takes none; the watcher's literal copy of the rule still counts it, so its refill is only more cautious); at most one unapproved
 spec is open at a time. Approved work is your build queue and does not block new ideas; failed issues are
 listed instead (below). The loop (`check-approval.ps1 -Slots`, `gate-rules.ps1 Get-ProposalSlots`) and the
-approval watcher's refill trigger count the same way (the watcher's `$Loops` entry carries `Cap = 5`).
+approval watcher's refill trigger count the same way (the watcher's `$Loops` entry carries `Cap = 3`; 5 -> 3, Ve 2026-12-03).
 
 **Specs: big features in slices.** Some ideas are too big for one build (PRODUCT.md's bets: collection
 value over time with price alerts, faster shop mode, scanner gap measurement); before specs they could only

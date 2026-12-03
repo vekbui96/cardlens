@@ -214,7 +214,7 @@ You never add `approved` and never comment `/hold`. The runner keeps a "## Spec 
 (you never edit it) and closes the spec once every slice is deployed or closed. A spec is never built:
 `check-approval.ps1` refuses it.
 
-**Proposal slots (the one cap rule).** A proposal holds one of the **5** slots while it awaits review: open,
+**Proposal slots (the one cap rule).** A proposal holds one of the **3** slots while it awaits review: open,
 `loop:proposal`, and neither `approved` (that is Ve's build queue) nor `loop:failed` (those are listed as
 "failed, waiting on Ve" instead). A spec awaiting review holds ONE slot like any proposal (none once
 approved); its slices hold slots as they are opened (an auto-approved slice holds none: it is build queue),
@@ -278,6 +278,18 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
   is waiting on. A foreground call cannot be interrupted, so update right before starting one.
   Foreground, tool timeout 120000; it prints `PROGRESS OK` or `PROGRESS WARN` and always exits 0: a WARN
   never stops the build (mention it in the summary).
+- **Checkpoints and resume.** Every progress call also updates the issue's checkpoint
+  (`<LOOP_HOME>\state\checkpoints\<n>.json`: steps done, current step, PR, head). When an earlier session of
+  this issue stopped after `plan`..`preview` and its PR is still open on the same head, the header carries
+  `- RESUME: steps done: ... (run <id>); resume at '<step>'; PR #<p> head <sha7> ...`: re-check the approval
+  first (step 1, always), then continue at that step without redoing the done ones, unless the PR head moved
+  (then build as step 6 **Retry** says). `- RESUME: none (<why>)` means build from step 1. A build stopped at
+  `merge`, `deploy` or `verify` is never resumed: the deploy-certainty path decides it.
+- **Step limits.** Each stage has a hard time limit while it is the current one (`sessions.json`
+  `options.stepMinutes`: approval 10, plan 20, branch 10, test 45, pr 10, ci 60, preview 40 minutes; `merge`,
+  `deploy` and `verify` have none). A stage that runs longer gets the session's process tree killed (class
+  `step-timeout`, retried once by the next run, like a time-limit stop). So call `progress.ps1` at every stage
+  boundary as above: a stage you forget to close keeps its clock running.
 - **New comments only when Ve may want a notification:** the plan (step 5), "PR opened" (one line with
   the link, step 8), any failure, refusal or rollback (as it happens; a CI fix round is not a failure, it
   goes in the progress comment), and the final comment (step 11 or 12). Everything else goes into the
@@ -826,10 +838,16 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
    `--label size:small` when its Size is S and it needs no server deploy, or `--label test-only` when it
    only adds or changes tests (either makes the build use the cheaper model; Ve can change it before
    approving). Body format (start with the marker line; a slice's first line after it is its `Part of`
-   line):
+   line). **Every proposal, spec and slice declares its goal** on a `**Goal:**` line before `## What` (specs:
+   before their first section): `G1` an idea is usable by friends within days, `G2` a few minutes of checking
+   in keeps Ve up to date, `G3` a feature Ve actually uses and loves, `G4` Ve understands how the system works
+   (goals file `D:\projects\plans\2026-11-25-draft-goals-and-preferences.md`). The runner reads each issue you
+   open back and reports a missing or invalid Goal line in the run summary. `**Auto-class:**`, `**Files:**`
+   and `**Size:**` lines are optional here (the ops hub's auto-approve uses them; it is off for CardLens):
 
    ```
    <!-- innovation-loop -->
+   **Goal:** G<1-4> <goal name>
    ## What
    ## Why
    (with any measurement behind it: usage metrics counts when available, timings, upstream numbers; for a

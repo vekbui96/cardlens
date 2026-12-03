@@ -158,6 +158,9 @@ if (Test-Path -LiteralPath $sessionsPath -PathType Leaf) {
 }
 $Cfg = Get-SessionConfig $sessionsJson
 $Opts = Get-LoopOptions $sessionsJson   # run-wide switches (sessions.json "options"; safe defaults in gate-rules.ps1)
+# hard per-step time limits of a build session (checkpoints.ps1 Get-StepLimits; sessions.json options.stepMinutes, minutes per
+# step; merge / deploy / verify never have one)
+$script:StepLimits = Get-StepLimits $(if ($sessionsJson -and $sessionsJson.PSObject.Properties.Name -contains 'options') { $sessionsJson.options } else { $null })
 foreach ($k in 'build', 'propose', 'review', 'observe', 'pm', 'qa', 'ux') { if ($MaxTurns -gt 0) { $Cfg[$k].maxTurns = $MaxTurns } }
 $usd = { param([double]$v) if ($v -gt 0) { '$' + (Format-BudgetUsd $v) } else { 'none' } }
 $cfgLine = @('build', 'propose', 'review', 'intake', 'memory', 'observe', 'pm', 'qa', 'ux', 'prreview' | ForEach-Object { $c = $Cfg[$_]; $m = "$($c.model)"; if ($_ -eq 'build') { $m += " (opus: $($c.opusModel) for $(@($c.opusLabels) -join '/'), server deploys, retry of a failed non-Opus build; small: $($c.smallModel) for $(@($c.smallLabels) -join '/'))" }
@@ -587,12 +590,78 @@ function Format-Deferred {
     return "plan budget ${Verdict}: deferred $(@($Deferred | ForEach-Object { "#$($_.Issue) ($($_.Model))" }) -join ', '); still approved, built by a later run once the verdict allows"
 }
 
+# Every proposal declares a Goal line (LOOP.md "Proposal format", gate-rules.ps1 Test-ProposalGoal). After a proposal
+# or PM session: each issue it opened is read back and a missing / invalid Goal line is logged as a WARN and a run note
+# (a report for Ve, never a block or a failed run). Never throws.
+function Test-OpenedProposalGoals {
+    param($Session, [string]$Who)
+    try {
+        if (-not $Session -or -not $Session.Path -or -not (Test-Path -LiteralPath $Session.Path)) { return }
+        $made = @((Read-LoopTranscript -Path $Session.Path).CreatedIssues | Where-Object { "$_" -like "$($script:Repo)#*" } | ForEach-Object { [int](("$_" -split '#', 2)[1]) })
+        foreach ($n in $made) {
+            $body = ''; try { $body = "$((Get-GhJson @('api', "repos/$($script:Repo)/issues/$n")).body)" } catch { Write-Log "${Who}: cannot read #$n for its Goal line: $_" 'WARN'; continue }
+            $g = Test-ProposalGoal -Body $body
+            if ($g.Ok) { Write-Log "${Who}: #$n goal $($g.Goal)" }
+            else { Write-Log "${Who}: proposal #$n has $($g.Why) (LOOP.md Proposal format)" 'WARN'; [void]$runNotes.Add("proposal #$n has $($g.Why)") }
+        }
+    } catch { Write-Log "${Who}: Goal line check skipped: $_" 'WARN' }
+}
+
+# The resume point of a new build of -Issue (checkpoints.ps1 Get-ResumePoint): reads the checkpoint and, when it names a
+# PR, that PR's state and head. Resumable: the checkpoint is reopened (ended cleared) for this run. Not resumable: it is
+# kept as <issue>.prev.json and a fresh one starts. In a dry run nothing is written. Never throws (no checkpoint = none).
+function Get-BuildResume {
+    param([int]$Issue)
+    try {
+        $cpPath = Get-CheckpointPath -LoopHome $script:LoopHome -Issue $Issue
+        $cp = Read-Checkpoint $cpPath
+        $prState = ''; $prHead = ''
+        if ($cp -and [int]$cp.pr -gt 0) {
+            try { $p = Get-GhJson @('api', "repos/$($script:Repo)/pulls/$($cp.pr)"); $prState = $(if ($p.merged_at) { 'merged' } else { "$($p.state)" }); $prHead = "$($p.head.sha)" } catch { $prState = '' }
+        }
+        $rp = Get-ResumePoint -Checkpoint $cp -PrState $prState -PrHead $prHead
+        if (-not $DryRun) {
+            if ($rp.Resume) { $cp.ended = $null; $cp.runId = $RunId; [void](Save-Checkpoint $cpPath $cp) }
+            else {
+                if ($cp) { [void](Save-Checkpoint (($cpPath -replace '\.json$', '') + '.prev.json') $cp) }
+                [void](Save-Checkpoint $cpPath (New-Checkpoint -Repo $script:Repo -Issue $Issue -RunId $RunId))
+            }
+        }
+        return $rp
+    } catch { return [pscustomobject]@{ Resume = $false; Next = ''; Done = @(); Blocked = $false; Why = "checkpoint unreadable: $_"; Line = '- RESUME: none (checkpoint unreadable). Build from step 1 as section 3 says.' } }
+}
+
+# The PR a build is on (LOOP-PR-READY): the checkpoint's pr / headSha, which a resume checks against GitHub. Never throws.
+function Save-BuildCheckpointPr {
+    param([int]$Issue, [int]$Pr, [string]$Sha)
+    if ($DryRun -or $Pr -le 0) { return }
+    try {
+        $cpPath = Get-CheckpointPath -LoopHome $script:LoopHome -Issue $Issue
+        $cp = Read-Checkpoint $cpPath; if (-not $cp) { $cp = New-Checkpoint -Repo $script:Repo -Issue $Issue -RunId $RunId }
+        [void](Save-Checkpoint $cpPath (Set-CheckpointPr -Checkpoint $cp -Pr $Pr -Sha $Sha))
+    } catch { Write-Log "checkpoint #${Issue}: $_" 'WARN' }
+}
+
+# The checkpoint at a build's end (checkpoints.ps1): the PR and head it ended on, and the outcome (deployed | failed |
+# rolled-back | skipped | parked). A failed build keeps its done steps, so the retry can resume (Get-ResumePoint). Never throws.
+function Save-BuildCheckpointEnd {
+    param([int]$Issue, [string]$Outcome, [int]$Pr = 0, [string]$Sha = '')
+    if ($DryRun) { return }
+    try {
+        $cpPath = Get-CheckpointPath -LoopHome $script:LoopHome -Issue $Issue
+        $cp = Read-Checkpoint $cpPath; if (-not $cp) { $cp = New-Checkpoint -Repo $script:Repo -Issue $Issue -RunId $RunId }
+        if ($Pr -gt 0) { $cp = Set-CheckpointPr -Checkpoint $cp -Pr $Pr -Sha $Sha }
+        $cp = Set-CheckpointEnded -Checkpoint $cp -Outcome $Outcome -By 'runner'
+        if (-not (Save-Checkpoint $cpPath $cp)) { Write-Log "checkpoint #${Issue}: not written" 'WARN' }
+    } catch { Write-Log "checkpoint #${Issue}: $_" 'WARN' }
+}
+
 # After a build session: an issue it took that still carries loop:in-progress was left mid-build (the
 # session was killed at its time limit, hit max turns, or just stopped). Mark it loop:failed with a failure
 # marker (gate-rules.ps1 Get-UnfinishedFailure: timeout / max-turns are retried once; anything merged in
 # that session is not). Never throws.
 function Close-UnfinishedIssues {
-    param([int[]]$Issues, [string]$EndClass, [datetime]$Since, [int]$LimitMinutes, [string]$SessionModel = '')
+    param([int[]]$Issues, [string]$EndClass, [datetime]$Since, [int]$LimitMinutes, [string]$SessionModel = '', [string]$StepWhy = '')
     $closed = @()
     foreach ($n in @($Issues | Where-Object { $_ -gt 0 } | Sort-Object -Unique)) {
         try {
@@ -602,7 +671,7 @@ function Close-UnfinishedIssues {
             $mergeSha = ''
             $rec = Read-State "merge-$n"
             if ($rec -and $rec.mergedUtc -and ([datetime]$rec.mergedUtc).ToUniversalTime() -ge $Since.ToUniversalTime()) { $mergeSha = "$($rec.mergeSha)" }
-            $f = Get-UnfinishedFailure -EndClass $EndClass -MergeSha $mergeSha -TimeoutMinutes $LimitMinutes -Who 'Ve'
+            $f = Get-UnfinishedFailure -EndClass $EndClass -MergeSha $mergeSha -TimeoutMinutes $LimitMinutes -Who 'Ve' -StepWhy $StepWhy
             $body = "$($script:Marker)`n$(Format-FailureMarker -Class $f.Class -Outcome 'failed' -Model $SessionModel)`n## Synopsis`n`n$($f.Synopsis)`n`n## Details`n`n" +
                 "Run ``$RunId`` ended its build session with ``$EndClass`` while this issue still carried loop:in-progress. Failure class ``$($f.Class)``: $(Get-FailureDescription $f.Class). " +
                 "Posted by run-loop.ps1 after the session stopped; see logs\run-$RunId.log and the session transcript.`n"
@@ -800,6 +869,42 @@ function New-SessionPrompt {
     return $promptPath
 }
 
+# Start-ReducedAndWait (lib.ps1) with the per-step time limits of a build session: the same reduced-token start and the
+# same fail-closed token check (lib.ps1 is also the elevated side's copy, so it stays as it is), then the wait in
+# 15-second slices; between slices the issue's checkpoint (checkpoints.ps1) is read and a running step over its limit
+# kills the process tree. Returns TimedOut, ExitCode, Pid, Token and StepKill ($null, or Step / Minutes / Limit).
+function Start-ReducedAndWatch {
+    param([string]$File, [string]$ArgumentString, [string]$WorkDir, [string]$StdIn = '', [string]$StdOut, [string]$StdErr, [int]$TimeoutMinutes,
+        [string]$CheckpointPath, $StepLimits, $Since = $null, [int]$PollSeconds = 15)
+    Initialize-LowRights
+    $cmdLine = '"' + $File + '" ' + $ArgumentString
+    $r = [InnovationLoopLowRights]::Start($File, $cmdLine, $WorkDir, $StdIn, $StdOut, $StdErr) -split '\|', 3
+    $childPid = [int]$r[0]; $h = [long]$r[1]
+    try {
+        $state = ''
+        try { $state = Get-TokenState -ProcessId $childPid } catch { $state = "unreadable: $_" }
+        Write-Log "reduced child pid $childPid via $($r[2]); token: $state"
+        if (-not (Test-TokenReduced $state)) {
+            & taskkill.exe /PID $childPid /T /F 2>&1 | Out-Null
+            throw "child token is not reduced ($state); killed it (failing closed)"
+        }
+        $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+        while ($true) {
+            $left = ($deadline - (Get-Date)).TotalMilliseconds
+            if ($left -le 0) { & taskkill.exe /PID $childPid /T /F 2>&1 | Out-Null; return @{ TimedOut = $true; ExitCode = $null; Pid = $childPid; Token = $state; StepKill = $null } }
+            $code = [InnovationLoopLowRights]::Wait($h, [uint32][math]::Min($left, $PollSeconds * 1000))
+            if ($code -ne -1) { return @{ TimedOut = $false; ExitCode = [int]$code; Pid = $childPid; Token = $state; StepKill = $null } }
+            $over = $null
+            try { if ($CheckpointPath -and $StepLimits) { $over = Get-StepOverrun -Checkpoint (Read-Checkpoint $CheckpointPath) -Limits $StepLimits -Since $Since } } catch { $over = $null }
+            if ($over) {
+                & taskkill.exe /PID $childPid /T /F 2>&1 | Out-Null
+                [void][InnovationLoopLowRights]::Wait($h, [uint32]10000)
+                return @{ TimedOut = $false; ExitCode = $null; Pid = $childPid; Token = $state; StepKill = $over }
+            }
+        }
+    } finally { [InnovationLoopLowRights]::CloseProcess($h) }
+}
+
 # One reduced-token claude session. Returns Kind, Issue, Model, Path (transcript), Start, EndClass
 # (timeout | max-turns | max-budget | session-ended), Status (LOOP-RESULT word), Reason, Ok, Summary, Turns, Cost.
 # $BudgetUsd > 0 is passed as --max-budget-usd (sessions.json maxBudgetUsd, gate-rules.ps1 Get-SessionBudget).
@@ -814,7 +919,7 @@ function Invoke-Session {
     # qapreview settings and guard mode QA_PREVIEW; -PreviewPort: the one preview it may open.
     $name = $Kind; if ($Issue -gt 0) { $name = "$Kind-$Issue" }; if ($NameSuffix) { $name += ".$NameSuffix" }
     $s = [pscustomobject]@{ Kind = $Kind; Issue = $Issue; Model = $SessionModel; Path = (Join-Path $script:LoopHome "logs\run-$RunId.$name.jsonl"); Start = (Get-Date)
-        EndClass = 'session-ended'; Status = ''; Reason = ''; Ok = $false; Summary = ''; Turns = 0; Cost = $null; ExitCode = $null }
+        EndClass = 'session-ended'; Status = ''; Reason = ''; Ok = $false; Summary = ''; Turns = 0; Cost = $null; ExitCode = $null; StepKill = $null }
     $guardMode = @{ build = 'BUILD'; propose = 'PROPOSE'; review = 'PRODUCT_REVIEW'; intake = 'INTAKE'; memory = 'MEMORY'; prreview = 'MEMORY'; observe = 'OBSERVE'; pm = 'PM'; qa = 'QA'; ux = 'UX' }[$Kind]
     if ($GuardModeOverride) { $guardMode = $GuardModeOverride }
     $env:INNOVATION_LOOP_CARDLENS_MODE = $guardMode   # the guard narrows what each kind of session may do
@@ -842,9 +947,20 @@ function Invoke-Session {
         # Never run the session with this process's token: on this box the task's token is FULL whatever its
         # RunLevel says. Start-ReducedAndWait drops to a normal-user, Medium-integrity token, logs the child's
         # real token and fails closed (kills it, throws) if it still has admin rights.
-        $run = Start-ReducedAndWait -File $ClaudeExe -ArgumentString $argString -WorkDir (Join-Path $script:LoopHome 'work') -StdIn $PromptPath -StdOut $s.Path -StdErr $errPath -TimeoutMinutes $Minutes
+        # a build session of one issue runs under the per-step time limits (checkpoints.ps1, sessions.json options.stepMinutes):
+        # the runner polls the issue's checkpoint and kills the session when its running step is over its limit
+        if ($Kind -eq 'build' -and $Issue -gt 0) {
+            $run = Start-ReducedAndWatch -File $ClaudeExe -ArgumentString $argString -WorkDir (Join-Path $script:LoopHome 'work') -StdIn $PromptPath -StdOut $s.Path -StdErr $errPath -TimeoutMinutes $Minutes `
+                -CheckpointPath (Get-CheckpointPath -LoopHome $script:LoopHome -Issue $Issue) -StepLimits $script:StepLimits -Since $s.Start
+        } else {
+            $run = Start-ReducedAndWait -File $ClaudeExe -ArgumentString $argString -WorkDir (Join-Path $script:LoopHome 'work') -StdIn $PromptPath -StdOut $s.Path -StdErr $errPath -TimeoutMinutes $Minutes
+        }
         $s.ExitCode = $run.ExitCode
         if ($run.TimedOut) { $s.EndClass = 'timeout'; Write-Log "session $name exceeded $Minutes minutes (process tree killed)" 'ERROR' }
+        elseif ($run.StepKill) {
+            $s.EndClass = 'step-timeout'; $s.StepKill = $run.StepKill
+            Write-Log "session $name killed at step $($run.StepKill.Step): over its $($run.StepKill.Limit) min step limit (ran $($run.StepKill.Minutes) min; process tree killed)" 'ERROR'
+        }
         else { Write-Log "session $name claude pid $($run.Pid) exit code $($run.ExitCode)" }
     } catch { Write-Log "session ${name}: $_" 'ERROR'; $s.Reason = "could not run: $_"; $s.EndClass = 'not-started' }
     # every session but the tool-less memory agent needs the PowerShell tool; claude drops it silently for some
@@ -1124,6 +1240,7 @@ function Invoke-Pm {
                 }
             }
         }
+        if (-not $dry) { Test-OpenedProposalGoals -Session $s -Who 'pm' }
         # what it opened: every proposal must cite a finding / decision; its findings are now addressed
         $made = @(); try { $made = @((Read-LoopTranscript -Path $s.Path).CreatedIssues | Where-Object { "$_" -like "$($script:Repo)#*" } | ForEach-Object { [int](("$_" -split '#', 2)[1]) }) } catch { }
         $linked = @()
@@ -2198,7 +2315,10 @@ try {
             } catch { $cpFound = [pscustomobject]@{ Used = $false; Why = "pack skipped: $($_.Exception.Message)"; JobId = ''; BuiltAt = $null }; $cpUse = [pscustomobject]@{ Lines = @(); Copy = '' } }
             $script:ContextPackOf[[int]$n] = New-ContextPackRecord $cpFound $cpUse.Copy
             Write-Log "Phase A: #$n context pack: $(if ($cpUse.Copy) { "used $($cpFound.Why) -> $($cpUse.Copy)" } else { "none ($($cpFound.Why))" })"
-            $pp = New-SessionPrompt -Kind 'build' -Issue $n -SessionModel $sm -Turns $bTurns -SessionDeadline $sessDeadline -Q $q -MainSha $sha -LiveHead $liveHead -ServerUsed $serverUsed -BuiltLine $builtLine -ExtraLines (@($pcx.Lines) + @($cpUse.Lines))
+            # the issue's checkpoint (checkpoints.ps1): an earlier build cut off before the merge resumes at its next step
+            $rsm = Get-BuildResume -Issue $n
+            Write-Log "Phase A: #$n resume: $($rsm.Why)"
+            $pp = New-SessionPrompt -Kind 'build' -Issue $n -SessionModel $sm -Turns $bTurns -SessionDeadline $sessDeadline -Q $q -MainSha $sha -LiveHead $liveHead -ServerUsed $serverUsed -BuiltLine $builtLine -ExtraLines (@($pcx.Lines) + @($cpUse.Lines) + @($rsm.Line))
             if ($DryRun) {
                 Write-Log "DRY RUN plan: build session #$n model=$sm ($($bm.Why); labels: $($labels -join ',')) maxTurns=$bTurns timeout=${minutes}m maxBudgetUsd=$(Format-BudgetUsd $bUsd) ($($caps.Why)) daily=($($capD.Reason)) precheck=($($pcx.Why)) prompt=$pp ($((Get-Item -LiteralPath $pp).Length) bytes)"
                 $built += [pscustomobject]@{ Issue = $n; Outcome = 'deployed' }; $simMinutes += 75   # assume it deploys in ~75 min, to show the plan
@@ -2217,7 +2337,7 @@ try {
             }
             $buildStart = $s.Start
             # ---- PR preview + QA before the merge (options.previewQa): the session ended at LOOP-PR-READY ----
-            $pvPr = 0; $pvRound = 0; $pvParked = $false; $pvMerging = $false; $pvLastSha = ''; $pvHeadChanges = 0; $pvPreset = $null
+            $pvPr = 0; $pvRound = 0; $pvParked = $false; $pvMerging = $false; $pvLastSha = ''; $pvHeadChanges = 0; $pvPreset = $null; $pvReviewRecheck = $false
             . $previewLoop
             . $finishBuild
             if ($stopRun) { break }
@@ -2276,7 +2396,7 @@ try {
             $minutes = [int][math]::Floor([math]::Min([double]$Cfg.build.timeoutMinutes, (& $minutesLeft)))
             $sha = Reset-Clone; try { $liveHead = Get-LiveHead } catch { }
             $builtLine = @($built | ForEach-Object { "#$($_.Issue) $($_.Outcome)" }) -join ', '
-            $pvPr = [int]$pk.pr; $pvRound = [int]$pk.round; $pvParked = $false; $pvHeadChanges = 0; $pvLastSha = "$($pk.sha)"; $pvMerging = $false; $pvPreset = $null
+            $pvPr = [int]$pk.pr; $pvRound = [int]$pk.round; $pvParked = $false; $pvHeadChanges = 0; $pvLastSha = "$($pk.sha)"; $pvMerging = $false; $pvPreset = $null; $pvReviewRecheck = $false
             if ($ud.Action -eq 'recheck') {
                 Save-PreviewGate -Issue $n -Pr $pvPr -Gate 'pending' -Verdict 'pending' -Why 'new head after the look window; preview again'
                 $pvPreset = [pscustomobject]@{ Issue = $n; Pr = $pvPr; Sha = $head }
@@ -2309,9 +2429,19 @@ try {
                 if (-not $ready) { break }
                 $isRecheck = $false
                 if ($pvMerging) {
-                    if ($ready.Sha -eq $pvLastSha -or $pvHeadChanges -ge 1) { Write-Log "build #${n}: the merge session printed LOOP-PR-READY $($ready.Sha.Substring(0, 7)) again; not previewing it again in this run" 'WARN'; break }
-                    $pvHeadChanges++; $isRecheck = $true
-                    Write-Log "build #${n}: the merge session moved PR #$($ready.Pr) to a new head $($ready.Sha.Substring(0, 7)): preview + QA again"
+                    # the same head handed back by a merge session that found no independent review of it (merge-pr.ps1
+                    # PR-REVIEW, e.g. a PR parked before options.prReview was on: #384, #385 on 2026-12-03): one recheck round
+                    # (review, then preview + QA) instead of failing the build, once per build
+                    $rvRec = $script:ReviewOf[[int]$n]
+                    if ($ready.Sha -eq $pvLastSha -and $script:PrReviewOn -and -not $pvReviewRecheck -and -not ($rvRec -and "$($rvRec.headSha)" -eq $ready.Sha)) {
+                        $pvReviewRecheck = $true; $isRecheck = $true
+                        Write-Log "build #${n}: the merge session handed back PR #$($ready.Pr) at the same head $($ready.Sha.Substring(0, 7)), which has no independent review in this run: one recheck round (review + preview) before the merge" 'WARN'
+                    }
+                    elseif ($ready.Sha -eq $pvLastSha -or $pvHeadChanges -ge 1) { Write-Log "build #${n}: the merge session printed LOOP-PR-READY $($ready.Sha.Substring(0, 7)) again; not previewing it again in this run" 'WARN'; break }
+                    else {
+                        $pvHeadChanges++; $isRecheck = $true
+                        Write-Log "build #${n}: the merge session moved PR #$($ready.Pr) to a new head $($ready.Sha.Substring(0, 7)): preview + QA again"
+                    }
                 }
             }
             if (-not $isRecheck) {
@@ -2319,6 +2449,7 @@ try {
                 $pvRound++
             }
             $pvMerging = $false; $pvPr = $ready.Pr
+            Save-BuildCheckpointPr -Issue $n -Pr $ready.Pr -Sha $ready.Sha
             Write-Log "build #${n}: PR #$($ready.Pr) ready at $($ready.Sha) (round $pvRound$(if ($isRecheck) { ', new head' })): preview + QA before the merge"
             $rd = Invoke-PreviewRound -Issue $n -Pr $ready.Pr -Sha $ready.Sha -Round $pvRound
             Publish-PreviewGate -Issue $n -Pr $ready.Pr -Round $rd -RoundNo $pvRound
@@ -2348,6 +2479,8 @@ try {
                 if ($nx.Action -eq 'merge') {
                     $lw = Get-LookWindowDecision -Approval "$($approvalOf[$n])" -LookHours $script:LookHours -Gate $rd.Gate -Url $rd.Url -Action $nx.Action
                     Write-Log "build #${n}: look window: $(if ($lw.Park) { "park until $(Format-ViaPolicyTime $lw.MergeAt)" } else { 'none' }) ($($lw.Why))"
+                    # a review recheck of a build that already waited out its look window merges now (no second window)
+                    if ($lw.Park -and $pvReviewRecheck -and $Unparking) { Write-Log "build #${n}: look window already served before the review recheck: merging now"; $lw = [pscustomobject]@{ Park = $false; MergeAt = $null; Why = 'look window already served' } }
                     if ($lw.Park) { Invoke-ParkMerge -Issue $n -Pr $ready.Pr -Round $rd -RoundNo $pvRound -MergeAt $lw.MergeAt -Model $sm -Why $lw.Why; $pvParked = $true; break }
                 }
                 # the next build session for the same issue: the merge, or the one QA fix round
@@ -2368,12 +2501,16 @@ try {
         if ($pvParked) {
             $built += [pscustomobject]@{ Issue = $n; Outcome = 'parked'; Unparked = $Unparking }
             Write-Log "build #$n parked for its look window (PR #$pvPr); the issue stays loop:in-progress"
+            Save-BuildCheckpointEnd -Issue $n -Outcome 'parked' -Pr $pvPr -Sha $pvLastSha
+            # the run log always carries the build's end (the ops hub's ledger and work view read this line)
+            Write-Log "build #$n ended: outcome=parked (PR #$pvPr waits out its look window; a later run merges it)"
             return
         }
         $endClass = 'session-ended'; if ($s) { $endClass = $s.EndClass }
             # finalise this issue: a progress comment left mid-build, an issue left loop:in-progress
             try { $ended = @(Complete-LoopProgress -LoopHome $script:LoopHome -RunId $RunId -GhExe $script:GhExe -Issue $n); if ($ended.Count -gt 0) { Write-Log "progress comment of #$n left mid-build, marked as ended" 'WARN' } } catch { Write-Log "progress finalisation of #${n}: $_" 'WARN' }
-            $closed = @(Close-UnfinishedIssues -Issues @($n) -EndClass $endClass -Since $buildStart -LimitMinutes $minutes -SessionModel $sm)
+            $stepWhy = ''; if ($s -and $s.StepKill) { $stepWhy = "step '$($s.StepKill.Step)' ran $($s.StepKill.Minutes) min, over its $($s.StepKill.Limit) min limit" }
+            $closed = @(Close-UnfinishedIssues -Issues @($n) -EndClass $endClass -Since $buildStart -LimitMinutes $minutes -SessionModel $sm -StepWhy $stepWhy)
             $markerOutcome = ''
             try { if ($null -eq $s) { throw 'no session' }; $part = @((Read-LoopTranscript -Path $s.Path -SessionIssue $n).Parts | Where-Object { $_.Issue -eq $n }); if ($part.Count -gt 0) { $markerOutcome = "$($part[0].Outcome)" } } catch { }
             $lbl = @(); try { $lbl = @((Get-GhJson @('api', "repos/$($script:Repo)/issues/$n")).labels | ForEach-Object { $_.name }) } catch { Write-Log "cannot read #$n labels: $_" 'WARN' }
@@ -2381,6 +2518,7 @@ try {
             # a scope refusal that merged nothing is a skip (the next approved issue is built); anything merged is not
             $outcome = Get-BuildOutcome -Labels $lbl -MarkerOutcome $markerOutcome -Merged ($cert.State -ne 'none')
             $built += [pscustomobject]@{ Issue = $n; Outcome = $outcome; Unparked = $Unparking }
+            Save-BuildCheckpointEnd -Issue $n -Outcome $outcome -Pr $pvPr -Sha $pvLastSha
             # the build is over (merged, failed or left open): its preview goes (cleanup on merge, close and failure)
             if ($pvPr -gt 0) {
                 [void](Remove-LoopPreview -Pr $pvPr -Why "build of #$n ended ($outcome)")
@@ -2463,8 +2601,10 @@ try {
             if ($DryRun) {
                 Write-Log "DRY RUN plan: $kind session model=$sm maxTurns=$($c.maxTurns) timeout=${minutes}m maxBudgetUsd=$(Format-BudgetUsd $pbUsd) daily=($($capB.Reason)) slots newThisRun=$($qb.slots.newThisRun) slicesToOpen=$(@($qb.slicesToOpen).Count) knownIssues=$(if ($null -ne $known) { @($known).Count } else { 'off' }) metrics=$(if ($null -ne $metrics) { @($metrics | Where-Object { $_ -notmatch 'unavailable' }).Count } else { 'off' }) prompt=$pp ($((Get-Item -LiteralPath $pp).Length) bytes)"
             } else {
-                [void]$sessions.Add((Invoke-Session -Kind $kind -SessionModel $sm -Turns ([int]$c.maxTurns) -Minutes $minutes -PromptPath $pp -BudgetUsd $pbUsd -Request:$reqSlices))
+                $pbS = Invoke-Session -Kind $kind -SessionModel $sm -Turns ([int]$c.maxTurns) -Minutes $minutes -PromptPath $pp -BudgetUsd $pbUsd -Request:$reqSlices
+                [void]$sessions.Add($pbS)
                 $proposeRan = ($kind -eq 'propose')
+                if ($proposeRan) { Test-OpenedProposalGoals -Session $pbS -Who 'propose' }
             }
         }
     }
@@ -2548,11 +2688,13 @@ try {
             $waitLine = Format-WaitingOnOwner -Waiting @($finalQueue.waitingOnVe) -Who 'Ve'
             if ($waitLine) { Write-Log $waitLine }
             $st = ''; if ($res) { $st = $res.Status }
+            # the runner's own outcome of each build (the last one per issue): it replaces 'unknown (no end marker)'
+            $runnerOut = @{}; foreach ($b in @(Get-Variable -Name 'built' -ValueOnly -ErrorAction SilentlyContinue | ForEach-Object { $_ } | Where-Object { $_ -and $_.Issue })) { $runnerOut[[int]$b.Issue] = "$($b.Outcome)" }
             # QA / UX sessions are about an issue but never its build: their cost goes to the rest of the run, their verdict
             # into the issue's comment (-QaLines)
             $posted = Publish-LoopRunData -Sessions @($ran | ForEach-Object { [pscustomobject]@{ Path = $_.Path; Kind = $_.Kind; Issue = $(if ($_.Kind -in @('intake', 'qa', 'ux')) { 0 } else { $_.Issue }); Model = $_.Model; About = $(if ($_.Kind -in @('qa', 'ux')) { $_.Issue } else { 0 }) } }) -Status $st `
                 -Repo $script:Repo -GhExe $script:GhExe -RunId $RunId -Mode $mode -Trigger $trigger -LoopHome $script:LoopHome -Waiting $waitLine -Approvals $approvalOf `
-                -WaitingOnSlice @(Get-SliceWaitRunData $finalQueue) -QaLines $script:QaLines -ContextPacks $script:ContextPackOf -NoPost:$DryRun `
+                -WaitingOnSlice @(Get-SliceWaitRunData $finalQueue) -QaLines $script:QaLines -ContextPacks $script:ContextPackOf -NoPost:$DryRun -RunnerOutcomes $runnerOut `
                 -NeedsVe $(if ($script:NeedsVeSetThisRun) { "Run ``$RunId`` left a deploy uncertain ($($script:NeedsVeSetThisRun)). Its deploys are paused (no build, merge or deploy) until Ve checks production and clears it: ``$NeedsVeClear``" } else { '' })
             Write-Log "run data: $posted comment(s) posted"
         } catch { Write-Log "run data / progress reporting skipped: $_" 'WARN' }

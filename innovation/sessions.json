@@ -102,6 +102,7 @@
     "uxSampleDays": 7,
     "uxStaleDays": 30,
     "previewQa": true,
-    "prReview": true
+    "prReview": true,
+    "stepMinutes": { "approval": 10, "plan": 20, "branch": 10, "test": 45, "pr": 10, "ci": 60, "preview": 40 }
   }
 }

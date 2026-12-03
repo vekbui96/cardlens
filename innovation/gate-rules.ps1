@@ -168,7 +168,7 @@ function Get-GapDecision {
 # dot-source anything from a user-writable checkout). A proposal holds a slot while it AWAITS REVIEW: open,
 # labelled loop:proposal, and neither `approved` (that is the owner's build queue, not discovery's) nor
 # `loop:failed` (listed as "failed, waiting on the owner" instead, see Get-RetryDecision).
-$script:ProposalCap = 5     # the approval watcher's $Loops entry for this loop carries the same Cap
+$script:ProposalCap = 3     # the approval watcher's $Loops entry for this loop carries the same Cap (5 -> 3: Ve, 2026-12-03)
 $script:MaxNewPerRun = 3
 $script:SpecLabel = 'loop:spec'
 $script:MaxOpenSpecs = 1    # unapproved specs open at the same time
@@ -742,6 +742,19 @@ function Get-LoopOptions {
     return $o
 }
 
+# The Goal line every proposal declares (LOOP.md "Proposal format"; contract loop-resilience-autoapprove.md E):
+# **Goal:** G<1-4> <goal name>, goals in D:\projects\plans\2026-11-25-draft-goals-and-preferences.md. The runner
+# checks each issue a proposal/PM session opened and logs a WARN for a missing one (the hub's auto-approve rule treats
+# it as not eligible; cardlens is off there, so this is a report, never a block). Returns Ok, Goal (G1..G4), Why.
+$script:ProposalGoalRx = '(?im)^[ \t>]*\*\*Goal:\*\*[ \t]*(G[1-4])\b'
+function Test-ProposalGoal {
+    param([string]$Body)
+    $m = [regex]::Match("$Body", $script:ProposalGoalRx)
+    if ($m.Success) { return [pscustomobject]@{ Ok = $true; Goal = $m.Groups[1].Value.ToUpperInvariant(); Why = '' } }
+    if ("$Body" -match '(?im)^[ \t>]*\*\*Goal:\*\*') { return [pscustomobject]@{ Ok = $false; Goal = ''; Why = 'the **Goal:** line names no G1-G4 goal' } }
+    return [pscustomobject]@{ Ok = $false; Goal = ''; Why = 'no **Goal:** G1-G4 line' }
+}
+
 # The USD cap for one session (claude --max-budget-usd), 0 = none. A build on a model that is not Opus uses
 # build.smallMaxBudgetUsd; an empty model (claude's own default) counts as Opus, as in Test-BudgetAllowsModel.
 function Get-SessionBudget {
@@ -1073,6 +1086,8 @@ function Get-RunResult {
     $fails = @($Problems | Where-Object { $_ })
     foreach ($s in $ss) {
         $who = "$($s.Kind)"; if ($s.Issue) { $who += " #$($s.Issue)" }
+        # a PR review session answers with one JSON object and never prints LOOP-RESULT: judge it by claude's exit
+        if ("$($s.Kind)" -eq 'prreview') { if (-not $s.Ok) { $fails += "${who}: claude exited with an error" }; continue }
         if ("$($s.Status)" -eq 'FAILED') { $r = "$($s.Reason)".Trim(); if (-not $r) { $r = 'failed' }; $fails += "${who}: $r" }
         elseif ("$($s.Status)" -notin @('OK', 'NOTHING-TO-DO')) { $fails += "${who}: no LOOP-RESULT (the session ended without its summary)" }
         elseif (-not $s.Ok) { $fails += "${who}: claude exited with an error" }
@@ -1221,6 +1236,7 @@ $script:RetryableFailures = [ordered]@{
     'timeout'            = 'the run hit its time limit mid-build'
     'max-turns'          = 'the session hit its turn limit mid-build'
     'max-budget'         = 'the session hit its USD cap (sessions.json maxBudgetUsd) mid-build'
+    'step-timeout'       = 'a build step ran past its hard step limit (sessions.json options.stepMinutes) and the session was stopped'
 }
 $script:ChangeFailures = [ordered]@{
     'tests'         = 'tests or CI still failed after the fix rounds'
@@ -1438,14 +1454,15 @@ function Format-WaitingOnOwner {
 }
 
 # The session stopped (killed at the time limit, turn limit, or exited) while an issue still carried
-# loop:in-progress. $EndClass: timeout | max-turns | max-budget | session-ended. $MergeSha: set when merge-pr merged this
+# loop:in-progress. $EndClass: timeout | step-timeout | max-turns | max-budget | session-ended. $MergeSha: set when merge-pr merged this
 # issue in this run (then it is never retried: a merge that was not verified needs the owner).
 function Get-UnfinishedFailure {
-    param([string]$EndClass, [string]$MergeSha = '', [int]$TimeoutMinutes = 0, [string]$Who = 'the owner')
-    $class = $EndClass; if ($class -notin @('timeout', 'max-turns', 'max-budget')) { $class = 'session-ended' }
+    param([string]$EndClass, [string]$MergeSha = '', [int]$TimeoutMinutes = 0, [string]$Who = 'the owner', [string]$StepWhy = '')
+    $class = $EndClass; if ($class -notin @('timeout', 'step-timeout', 'max-turns', 'max-budget')) { $class = 'session-ended' }
     if ($MergeSha) { $class = 'session-ended' }
     $what = 'The session ended while this issue was still being built.'
     if ($EndClass -eq 'timeout') { $what = "The run hit its $TimeoutMinutes-minute limit while this issue was being built, and the session was stopped." }
+    if ($EndClass -eq 'step-timeout') { $what = "The build was stopped at a step that ran past its hard time limit$(if ($StepWhy) { " ($StepWhy)" })." }
     if ($EndClass -eq 'max-turns') { $what = 'The session hit its turn limit while this issue was being built.' }
     if ($EndClass -eq 'max-budget') { $what = 'The session hit its USD cap (sessions.json maxBudgetUsd) while this issue was being built.' }
     if ($MergeSha) {
