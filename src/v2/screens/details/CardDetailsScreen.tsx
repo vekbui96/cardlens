@@ -299,13 +299,20 @@ function CardDetailsBody({ cardId, summary }: CardDetailsScreenProps) {
             {set?.total ? <Fact term="Cards in set" value={String(set.total)} /> : null}
           </dl>
 
-          <Row gap={2} wrap>
-            <Chip onPress={() => toggleFavorite(card)} pressed={favorited}>
-              {favorited ? "★ Favourite" : "☆ Favourite"}
-            </Chip>
-            <WantCardToggle cardId={cardId} />
-            <Chip onPress={() => openResults(card.name)}>More cards named {card.name}</Chip>
-          </Row>
+          <Stack gap={2}>
+            <Row gap={2} wrap>
+              <Chip onPress={() => toggleFavorite(card)} pressed={favorited}>
+                {favorited ? "★ Favourite" : "☆ Favourite"}
+              </Chip>
+              <WantCardToggle cardId={cardId} />
+              <Chip onPress={() => openResults(card.name)}>More cards named {card.name}</Chip>
+            </Row>
+            {/* The Want list leaves owned cards out. The line is always there,
+                so marking a first printing moves nothing under the thumb. */}
+            <p className={styles.wantNote}>
+              {held.length > 0 ? "Owned cards are not listed under Wanted" : " "}
+            </p>
+          </Stack>
         </Stack>
       </Row>
 

@@ -115,6 +115,12 @@
   visibility: hidden;
 }
 
+.wantNote {
+  margin: var(--v2-space-0);
+  color: var(--v2-fg-muted);
+  font-size: var(--v2-fs-small);
+}
+
 /* Desktop: the row stays in the details column's width, not the window's. */
 .browse {
   max-width: calc(var(--v2-space-7) * 15);
