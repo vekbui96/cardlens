@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ChaseSetToggle } from "./ChaseSetToggle.tsx";
@@ -28,5 +28,60 @@ describe("ChaseSetToggle", () => {
     expect(screen.getByRole("button", { name: "Chasing this set" })).toBeInTheDocument();
     again.rerender(<ChaseSetToggle setId="sv4" />);
     expect(screen.getByRole("button", { name: "Chase this set" })).toBeInTheDocument();
+  });
+});
+
+describe("ChaseSetToggle when the goal cannot be saved", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** Call after the first render: a store created while writes fail would fall back to memory. */
+  const fillStorage = () =>
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+
+  it("stays off and says so, then Try again saves", async () => {
+    const user = userEvent.setup();
+    render(<ChaseSetToggle setId="sv3" />);
+    const full = fillStorage();
+    await user.click(screen.getByRole("button", { name: "Chase this set" }));
+    expect(screen.getByRole("button", { name: "Chase this set" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not save this goal");
+
+    // Still full: the notice stays.
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not save this goal");
+
+    full.mockRestore();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("button", { name: "Chasing this set" })).toHaveAttribute("aria-pressed", "true");
+    expect(isChasing(readGoals(), "sv3")).toBe(true);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("stays on when stopping fails, and a later successful press clears the notice", async () => {
+    const user = userEvent.setup();
+    render(<ChaseSetToggle setId="sv3" />);
+    await user.click(screen.getByRole("button", { name: "Chase this set" }));
+    const full = fillStorage();
+    await user.click(screen.getByRole("button", { name: "Chasing this set" }));
+    expect(screen.getByRole("button", { name: "Chasing this set" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not save this goal");
+
+    full.mockRestore();
+    await user.click(screen.getByRole("button", { name: "Chasing this set" }));
+    expect(screen.getByRole("button", { name: "Chase this set" })).toHaveAttribute("aria-pressed", "false");
+    expect(isChasing(readGoals(), "sv3")).toBe(false);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("clears the notice when the set changes", async () => {
+    const user = userEvent.setup();
+    const view = render(<ChaseSetToggle setId="sv3" />);
+    fillStorage();
+    await user.click(screen.getByRole("button", { name: "Chase this set" }));
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    view.rerender(<ChaseSetToggle setId="sv4" />);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
