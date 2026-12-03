@@ -89,9 +89,15 @@ jobs:
   # shard starts its own web + API servers with its own scratch data, so nothing is shared between them.
   # The required check stays the single job named "Playwright E2E" below (the innovation loop's merge gate
   # matches that exact name), which passes only when every shard passed.
+  # Runs in the same Playwright image as the visual job: browsers and OS packages are baked in, so there is
+  # no `playwright install --with-deps` (its apt download from the Ubuntu mirror sometimes took ~11 of a
+  # shard's ~14 minutes and made the loop's CI wait give up). Keep the tag in step with the visual job.
   e2e-shard:
     name: Playwright E2E shard ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      options: --user root
     strategy:
       fail-fast: false
       matrix:
@@ -106,16 +112,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: nm-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+          key: nm-playwright-v1.61.1-noble-node22-${{ hashFiles('package-lock.json') }}
       - if: steps.nm.outputs.cache-hit != 'true'
         run: npm ci
-      # browsers keyed on the lockfile (the Playwright version); the OS packages still come from --with-deps
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
       - name: Run E2E
         run: npm run e2e -- --shard=${{ matrix.shard }}/3
       - name: Upload Playwright report

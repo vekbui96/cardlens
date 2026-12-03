@@ -36,6 +36,7 @@
 #>
 
 $script:RunDataMarker = '<!-- innovation-loop:run-data -->'
+. "$PSScriptRoot\checkpoints.ps1"   # per-issue build checkpoints (resume point, step limits, the hub watchdog's step)
 $script:RunDataInv = [Globalization.CultureInfo]::InvariantCulture
 
 function Write-RunDataLog {
@@ -375,6 +376,27 @@ function Merge-LoopRunData {
     }
 }
 
+# Pure: the runner knows how each build ended even when its session printed no LOOP-ISSUE-END (a build parked for its look
+# window ends at LOOP-PR-READY; a merge session handed back; a session killed at a step limit). A part whose outcome is
+# 'unknown (no end marker)' (or empty) takes the runner's outcome for that issue. Returns the "#n:outcome" it changed.
+function Set-RunDataRunnerOutcomes {
+    param($Data, [hashtable]$Outcomes = @{})
+    $changed = @()
+    if (-not $Data -or -not $Outcomes -or $Outcomes.Count -eq 0) { return @() }
+    foreach ($p in @($Data.Parts)) {
+        if (-not $p) { continue }
+        $o = $Outcomes[[int]$p.Issue]; if (-not $o) { $o = $Outcomes["$($p.Issue)"] }
+        if (-not $o) { continue }
+        if ("$($p.Outcome)" -like 'unknown*' -or -not "$($p.Outcome)") {
+            $w = "$o".Trim().ToLowerInvariant()
+            $p.Outcome = $(if ($w -eq 'parked' -or $w -like 'killed*') { $w } else { Get-RunDataOutcome $w })
+            $p.Ended = $true
+            $changed += "#$($p.Issue):$($p.Outcome)"
+        }
+    }
+    return @($changed)
+}
+
 # "Sessions: build #12 (claude-opus-5-5, 96 turns, $3.10, deployed); proposals (claude-sonnet-5-5, 41 turns, $0.62)"
 function Format-RunDataSessions {
     param($Data)
@@ -461,7 +483,7 @@ function Format-RunDataComment {
     [void]$sb.AppendLine('## Run data'); [void]$sb.AppendLine()
     [void]$sb.AppendLine((Get-RunDataContextLine $Data $RunId $Mode $Trigger)); [void]$sb.AppendLine()
     # the needs-Ve flag (run-loop.ps1): loud, right under the context line, before the numbers
-    if ($NeedsVe) { [void]$sb.AppendLine("> **NEEDS VE: the loop is stopped.** $NeedsVe"); [void]$sb.AppendLine() }
+    if ($NeedsVe) { [void]$sb.AppendLine("> **NEEDS VE: deploys are paused.** $NeedsVe"); [void]$sb.AppendLine() }
     $sessionDur = $null; if ($Data.DurationMs) { $sessionDur = [TimeSpan]::FromMilliseconds($Data.DurationMs) } else { $sessionDur = $Data.Wall }
     $tCost = Format-RunDataCost $t
     if ($Part) {
@@ -578,6 +600,7 @@ function Publish-LoopRunData {
         [hashtable]$Approvals = @{},   # build issue -> 'label' | 'via-spec #<spec>' (run-loop.ps1); via-spec is noted
         [object[]]$WaitingOnSlice = @(),   # slices skipped as waiting-on-slice (run-loop.ps1 Get-SliceWaitRunData), recorded in run data
         [hashtable]$ContextPacks = @{},   # build issue -> context-pack.ps1 New-ContextPackRecord (was a hub pack used)
+        [hashtable]$RunnerOutcomes = @{},   # build issue -> the runner's own outcome (run-loop.ps1 $built: deployed | failed | skipped | rolled-back | parked); overrides 'unknown (no end marker)'
         [hashtable]$QaLines = @{},   # Phase 3: issue -> QA verdict / UX review line(s) (product-qa.ps1); appended to its comment, or posted alone
         [int]$MaxIssues = 6, [int]$MaxProposals = 5,
         [switch]$NoPost
@@ -593,6 +616,8 @@ function Publish-LoopRunData {
             $data = Read-LoopTranscript -Path $TranscriptPath
             if (-not $OutDir) { $OutDir = Split-Path -Parent $TranscriptPath }
         }
+        $fixed = @(Set-RunDataRunnerOutcomes -Data $data -Outcomes $RunnerOutcomes)
+        if ($fixed.Count) { Write-RunDataLog "run data: the runner's outcome replaces a missing end marker for $($fixed -join ', ')" }
         $base = Join-Path $OutDir "run-$RunId.rundata"
         $t = $data.Totals
         Write-RunDataLog ("run data: issues=[{0}] markers={1} turns={2} tokens(in/out/cr/cw)={3}/{4}/{5}/{6} cost={7} proposals=[{8}] trigger={9}" -f `
@@ -888,10 +913,20 @@ function Invoke-LoopProgress {
         $body = Format-ProgressComment -State $st -Marker $Marker
         $ok = Send-ProgressComment -State $st -GhExe $GhExe -Body $body -WorkDir $dir -Marker $Marker
         Save-ProgressState -Path $path -State $st
+        Update-LoopCheckpoint -LoopHome $LoopHome -RunId $RunId -Progress $st
         return $ok
     } catch { Write-RunDataLog "progress: $_" 'WARN'; return $false }
 }
 
+# The issue's checkpoint follows its progress state (checkpoints.ps1). Never throws: a checkpoint is never worth a build.
+function Update-LoopCheckpoint {
+    param([string]$LoopHome, [string]$RunId, $Progress)
+    try {
+        $cpPath = Get-CheckpointPath -LoopHome $LoopHome -Issue ([int]$Progress.issue)
+        $cp = Update-CheckpointFromProgress -Checkpoint (Read-Checkpoint $cpPath) -Progress $Progress -RunId $RunId
+        if (-not (Save-Checkpoint $cpPath $cp)) { Write-RunDataLog "checkpoint: could not write $cpPath" 'WARN' }
+    } catch { Write-RunDataLog "checkpoint: $_" 'WARN' }
+}
 # Runner side, after claude exited: any progress comment of this run that never reached "done" gets a
 # warning naming the stage it stopped in. Returns the issues it marked. Never throws.
 function Complete-LoopProgress {

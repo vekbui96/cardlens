@@ -186,6 +186,38 @@ describe("TradeShareScreen", () => {
     expect(await screen.findByText("This trade link is no longer shared")).toBeTruthy();
   });
 
+  it.each([503, 500])("does not call a link revoked when the server answers %i", async (status) => {
+    serve(null, status);
+    render(<TradeShareScreen shareId="abc" />, { wrapper: harness() });
+    expect(
+      await screen.findByText(
+        "Could not load this link. It may still be valid, try again.",
+        {},
+        { timeout: 4000 },
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByText("This trade link is no longer shared")).toBeNull();
+  });
+
+  it("does not call a link revoked when the network fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    render(<TradeShareScreen shareId="abc" />, { wrapper: harness() });
+    expect(
+      await screen.findByText(
+        "Could not load this link. It may still be valid, try again.",
+        {},
+        { timeout: 4000 },
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
   it("treats a set share opened as a trade link the same as a dead one", async () => {
     // The two kinds share an id space. A set link on this screen is not a trade
     // binder, and there is nothing the visitor could do differently about it.

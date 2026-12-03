@@ -54,7 +54,14 @@ function Get-CiVerdict {
     $pending = $false; $missing = @()
     foreach ($req in $Required) {
         $job = @($CheckRuns | Where-Object { $_ -and "$($_.name)" -match $req.Pattern } | Sort-Object { "$($_.started_at)" } -Descending | Select-Object -First 1)
-        if ($job.Count -eq 0) { $missing += $req.Name; [void]$lines.Add("$($req.Name)=missing"); continue }
+        if ($job.Count -eq 0) {
+            # A combined job (e.g. "Playwright E2E") only appears once its "<name> shard i/n" jobs end, so while any
+            # shard is still queued or running the combined job is pending, not missing (no grace clock).
+            $shardRx = '^' + [regex]::Escape($req.Name) + ' shard \d+/\d+$'
+            $openShards = @($CheckRuns | Where-Object { $_ -and "$($_.name)" -match $shardRx -and "$($_.status)" -ne 'completed' })
+            if ($openShards.Count -gt 0) { $pending = $true; [void]$lines.Add("$($req.Name)=waiting on $($openShards.Count) shard(s)"); continue }
+            $missing += $req.Name; [void]$lines.Add("$($req.Name)=missing"); continue
+        }
         $j = $job[0]
         [void]$lines.Add("$($j.name)=$($j.status)/$($j.conclusion)")
         if ("$($j.status)" -ne 'completed') { $pending = $true; continue }
@@ -168,7 +175,7 @@ function Get-GapDecision {
 # dot-source anything from a user-writable checkout). A proposal holds a slot while it AWAITS REVIEW: open,
 # labelled loop:proposal, and neither `approved` (that is the owner's build queue, not discovery's) nor
 # `loop:failed` (listed as "failed, waiting on the owner" instead, see Get-RetryDecision).
-$script:ProposalCap = 5     # the approval watcher's $Loops entry for this loop carries the same Cap
+$script:ProposalCap = 3     # the approval watcher's $Loops entry for this loop carries the same Cap (5 -> 3: Ve, 2026-12-03)
 $script:MaxNewPerRun = 3
 $script:SpecLabel = 'loop:spec'
 $script:MaxOpenSpecs = 1    # unapproved specs open at the same time
@@ -742,6 +749,19 @@ function Get-LoopOptions {
     return $o
 }
 
+# The Goal line every proposal declares (LOOP.md "Proposal format"; contract loop-resilience-autoapprove.md E):
+# **Goal:** G<1-4> <goal name>, goals in D:\projects\plans\2026-11-25-draft-goals-and-preferences.md. The runner
+# checks each issue a proposal/PM session opened and logs a WARN for a missing one (the hub's auto-approve rule treats
+# it as not eligible; cardlens is off there, so this is a report, never a block). Returns Ok, Goal (G1..G4), Why.
+$script:ProposalGoalRx = '(?im)^[ \t>]*\*\*Goal:\*\*[ \t]*(G[1-4])\b'
+function Test-ProposalGoal {
+    param([string]$Body)
+    $m = [regex]::Match("$Body", $script:ProposalGoalRx)
+    if ($m.Success) { return [pscustomobject]@{ Ok = $true; Goal = $m.Groups[1].Value.ToUpperInvariant(); Why = '' } }
+    if ("$Body" -match '(?im)^[ \t>]*\*\*Goal:\*\*') { return [pscustomobject]@{ Ok = $false; Goal = ''; Why = 'the **Goal:** line names no G1-G4 goal' } }
+    return [pscustomobject]@{ Ok = $false; Goal = ''; Why = 'no **Goal:** G1-G4 line' }
+}
+
 # The USD cap for one session (claude --max-budget-usd), 0 = none. A build on a model that is not Opus uses
 # build.smallMaxBudgetUsd; an empty model (claude's own default) counts as Opus, as in Test-BudgetAllowsModel.
 function Get-SessionBudget {
@@ -1073,6 +1093,8 @@ function Get-RunResult {
     $fails = @($Problems | Where-Object { $_ })
     foreach ($s in $ss) {
         $who = "$($s.Kind)"; if ($s.Issue) { $who += " #$($s.Issue)" }
+        # a PR review session answers with one JSON object and never prints LOOP-RESULT: judge it by claude's exit
+        if ("$($s.Kind)" -eq 'prreview') { if (-not $s.Ok) { $fails += "${who}: claude exited with an error" }; continue }
         if ("$($s.Status)" -eq 'FAILED') { $r = "$($s.Reason)".Trim(); if (-not $r) { $r = 'failed' }; $fails += "${who}: $r" }
         elseif ("$($s.Status)" -notin @('OK', 'NOTHING-TO-DO')) { $fails += "${who}: no LOOP-RESULT (the session ended without its summary)" }
         elseif (-not $s.Ok) { $fails += "${who}: claude exited with an error" }
@@ -1221,6 +1243,7 @@ $script:RetryableFailures = [ordered]@{
     'timeout'            = 'the run hit its time limit mid-build'
     'max-turns'          = 'the session hit its turn limit mid-build'
     'max-budget'         = 'the session hit its USD cap (sessions.json maxBudgetUsd) mid-build'
+    'step-timeout'       = 'a build step ran past its hard step limit (sessions.json options.stepMinutes) and the session was stopped'
 }
 $script:ChangeFailures = [ordered]@{
     'tests'         = 'tests or CI still failed after the fix rounds'
@@ -1438,14 +1461,15 @@ function Format-WaitingOnOwner {
 }
 
 # The session stopped (killed at the time limit, turn limit, or exited) while an issue still carried
-# loop:in-progress. $EndClass: timeout | max-turns | max-budget | session-ended. $MergeSha: set when merge-pr merged this
+# loop:in-progress. $EndClass: timeout | step-timeout | max-turns | max-budget | session-ended. $MergeSha: set when merge-pr merged this
 # issue in this run (then it is never retried: a merge that was not verified needs the owner).
 function Get-UnfinishedFailure {
-    param([string]$EndClass, [string]$MergeSha = '', [int]$TimeoutMinutes = 0, [string]$Who = 'the owner')
-    $class = $EndClass; if ($class -notin @('timeout', 'max-turns', 'max-budget')) { $class = 'session-ended' }
+    param([string]$EndClass, [string]$MergeSha = '', [int]$TimeoutMinutes = 0, [string]$Who = 'the owner', [string]$StepWhy = '')
+    $class = $EndClass; if ($class -notin @('timeout', 'step-timeout', 'max-turns', 'max-budget')) { $class = 'session-ended' }
     if ($MergeSha) { $class = 'session-ended' }
     $what = 'The session ended while this issue was still being built.'
     if ($EndClass -eq 'timeout') { $what = "The run hit its $TimeoutMinutes-minute limit while this issue was being built, and the session was stopped." }
+    if ($EndClass -eq 'step-timeout') { $what = "The build was stopped at a step that ran past its hard time limit$(if ($StepWhy) { " ($StepWhy)" })." }
     if ($EndClass -eq 'max-turns') { $what = 'The session hit its turn limit while this issue was being built.' }
     if ($EndClass -eq 'max-budget') { $what = 'The session hit its USD cap (sessions.json maxBudgetUsd) while this issue was being built.' }
     if ($MergeSha) {
@@ -1627,13 +1651,14 @@ function Get-DrainDecision {
 # The needs-Ve flag: <LOOP_HOME>\state\needs-ve.json, a file of its own (never part of drain.json, so no later run can
 # overwrite it). run-loop.ps1 writes it the moment a build leaves the deploy state uncertain (DEPLOY STATE UNCERTAIN:
 # merged, but neither deployed-and-verified nor rolled-back-and-verified). While it exists:
-#   - run-loop.ps1 stops before the queue check and before any claude session (LOOP-RESULT: FAILED NEEDS VE, $0): no
-#     build, merge, deploy or proposal, in FULL and PROPOSE_ONLY alike;
-#   - the approval watcher starts the loop's task for nothing (approval, request, refill, drain) and logs why.
+#   - this loop's DEPLOYS are paused (Ve, 2026-12-03; before, every run stopped): run-loop.ps1 runs a FULL run as
+#     PROPOSE_ONLY (no Phase A: nothing built, merged or deployed), while proposals, request planning and reviews go on;
+#   - the approval watcher and the hub queue start no build (approval, release, drain: logged, not consumed), but
+#     request and refill still start the loop. Other loops are never affected.
 # Only the owner removes it: clear-needs-ve.ps1 -Clear -Note "<what was checked>" (moves it to
 # state\needs-ve-cleared-<time>.json). The loop's sessions cannot: the guard confines their writes to the clones and
 # WORK, and clear-needs-ve.ps1 is not one of the session scripts. A flag file that exists but cannot be read or parsed
-# still blocks (fail closed).
+# still pauses deploys (fail closed).
 # ==================================================================================================
 $script:NeedsVeFileName = 'needs-ve.json'
 
@@ -1650,20 +1675,25 @@ function New-NeedsVeRecord {
 # The approval watcher keeps a LITERAL COPY of this function (it runs from an admin-only folder and must not dot-source
 # anything from a user-writable checkout); test-queue-rules.ps1 checks that the two are identical.
 function Get-NeedsVeBlock {
-    param([bool]$Exists = $false, [string]$Text = '', [string]$ReadError = '', [string]$Kind = 'run')
-    $mk = { param([bool]$B, [string]$K, [string]$Why, [string]$Run = '') [pscustomobject]@{ Blocked = $B; Key = $K; Reason = $Why; RunId = $Run } }
+    param([bool]$Exists = $false, [string]$Text = '', [string]$ReadError = '', [string]$Kind = 'run', [string]$Work = 'deploy')
+    $mk = { param([bool]$B, [string]$K, [string]$Why, [string]$Run = '') [pscustomobject]@{ Blocked = $B; Key = $K; Reason = $Why; RunId = $Run; Set = [bool]$Exists } }
     if (-not $Exists) { return (& $mk $false '' 'no needs-Ve flag') }
+    # The flag pauses this loop's DEPLOYS only (Ve, 2026-12-03): work that can merge or deploy ($Work 'deploy', the default:
+    # builds, approvals, releases, the queue drain, a FULL run's Phase A) waits; anything else ($Work 'other': proposals,
+    # request planning, reviews; run-loop.ps1 runs them as PROPOSE_ONLY) goes ahead. Any $Work but 'other' counts as deploy.
+    $deploy = ("$Work" -ne 'other')
+    $verb = 'skipped'; if (-not $deploy) { $verb = 'goes ahead (deploys paused)' }
     $j = $null
     if (-not $ReadError) { try { $j = "$Text".TrimStart([char]0xFEFF) | ConvertFrom-Json } catch { $ReadError = "$($_.Exception.Message)" } }
     if ($null -eq $j -or -not "$($j.runId)") {
         $why = 'the needs-Ve flag exists but cannot be read'; if ($ReadError) { $why += " ($ReadError)" }
-        return (& $mk $true 'needs-ve:unreadable' "$Kind skipped: $why; failing closed until Ve clears it")
+        return (& $mk $deploy 'needs-ve:unreadable' "$Kind ${verb}: $why; deploys stay paused (failing closed) until Ve clears it")
     }
     $iss = @(@($j.issues) | Where-Object { "$_" -match '^\d+$' } | ForEach-Object { "#$_" }) -join ' '
-    $why = "$Kind skipped: NEEDS VE since $($j.setAt): run $($j.runId) left the deploy state uncertain"
+    $why = "$Kind ${verb}: NEEDS VE since $($j.setAt): run $($j.runId) left the deploy state uncertain"
     if ($iss) { $why += " ($iss)" }
     if ("$($j.reason)") { $why += ": $($j.reason)" }
-    return (& $mk $true "needs-ve:$($j.runId)" $why "$($j.runId)")
+    return (& $mk $deploy "needs-ve:$($j.runId)" $why "$($j.runId)")
 }
 
 # Get-NeedsVeBlock over a file (run-loop.ps1, clear-needs-ve.ps1). Never throws.
@@ -1695,9 +1725,9 @@ function Set-NeedsVeFlag {
 # The comment the runner posts on the issue whose deploy is uncertain (loop marker: never read as Ve's words).
 function Format-NeedsVeComment {
     param([int]$Issue, [string]$RunId, [string]$Reason, [string]$ClearCommand, [string]$Marker = '<!-- innovation-loop -->', [string]$Who = 'Ve')
-    return "$Marker`n## Needs $Who`: the loop is stopped`n`nRun ``$RunId`` merged this change but could not verify its deploy: $Reason.`n`n" +
-        "Until $Who clears it, every automatic run of this loop is skipped: the daily run stops before any session, and the approval watcher " +
-        "starts nothing (approvals, requests, refill, queue drain). Check production first (innovation/README.md, ""Needs Ve: an uncertain deploy""), then clear it from a normal PowerShell:`n`n" +
+    return "$Marker`n## Needs $Who`: deploys are paused`n`nRun ``$RunId`` merged this change but could not verify its deploy: $Reason.`n`n" +
+        "Until $Who clears it, this loop's deploys are paused: runs build, merge and deploy nothing (a FULL run runs as PROPOSE_ONLY) and the approval " +
+        "watcher starts no build (approvals, releases, queue drain); proposals and request planning go on, and other loops are not affected. Check production first (innovation/README.md, ""Needs Ve: an uncertain deploy""), then clear it from a normal PowerShell:`n`n" +
         "``````powershell`n$ClearCommand`n```````n"
 }
 

@@ -16,30 +16,35 @@ $mk = '<!-- innovation-loop -->'
 # ---- proposal slots: the ONE cap rule (loop + watcher) -----------------------------------------------
 function Iss { param([int]$N, [string[]]$L, [string]$State = 'OPEN', [string]$Body = '', [string]$By = 'vekbui96')
     [pscustomobject]@{ number = $N; state = $State; body = $Body; author = [pscustomobject]@{ login = $By }; labels = @($L | ForEach-Object { [pscustomobject]@{ name = $_ } }) } }
-Check ($script:ProposalCap -eq 5 -and $script:MaxNewPerRun -eq 3 -and $script:MaxOpenSpecs -eq 1) 'cap 5 slots, at most 3 new per run, at most 1 unapproved spec'
+Check ($script:ProposalCap -eq 3 -and $script:MaxNewPerRun -eq 3 -and $script:MaxOpenSpecs -eq 1) 'cap 3 slots (5 -> 3, Ve 2026-12-03), at most 3 new per run, at most 1 unapproved spec'
+$s = Get-ProposalSlots -Issues @(1..2 | ForEach-Object { Iss $_ 'loop:proposal' })
+Check ($s.Free -eq 1 -and $s.NewThisRun -eq 1) "default cap 3: 2 awaiting review -> one slot left (got free $($s.Free))"
+$s = Get-ProposalSlots -Issues @(1..3 | ForEach-Object { Iss $_ 'loop:proposal' })
+Check ($s.Free -eq 0 -and $s.NewThisRun -eq 0) 'default cap 3: 3 awaiting review -> no slot'
+# the slot-counting rules below are pinned at -Cap 5 so their numbers stay meaningful
 $open5 = @((Iss 33 'loop:proposal', 'approved', 'loop:failed'), (Iss 45 'loop:proposal'), (Iss 50 'loop:proposal', 'approved', 'loop:in-progress'),
     (Iss 57 'loop:proposal', 'area:x'))
-$s = Get-ProposalSlots -Issues $open5
+$s = Get-ProposalSlots -Cap 5 -Issues $open5
 Check (($s.AwaitingReview -join ',') -eq '45,57' -and $s.Free -eq 3 -and $s.Open -eq 4 -and $s.NewThisRun -eq 3) "approved and failed do not hold slots (got awaiting $($s.AwaitingReview -join ','), free $($s.Free))"
-$s = Get-ProposalSlots -Issues @(1..4 | ForEach-Object { Iss $_ 'loop:proposal' })
+$s = Get-ProposalSlots -Cap 5 -Issues @(1..4 | ForEach-Object { Iss $_ 'loop:proposal' })
 Check ($s.Free -eq 1 -and $s.NewThisRun -eq 1 -and $s.MayOpenSpec) '4 awaiting review -> one slot left, a spec still allowed'
-$s = Get-ProposalSlots -Issues @(1..5 | ForEach-Object { Iss $_ 'loop:proposal' })
+$s = Get-ProposalSlots -Cap 5 -Issues @(1..5 | ForEach-Object { Iss $_ 'loop:proposal' })
 Check ($s.Free -eq 0 -and $s.NewThisRun -eq 0 -and -not $s.MayOpenSpec) '5 awaiting review -> no slot, no spec'
-$s = Get-ProposalSlots -Issues @(1..7 | ForEach-Object { Iss $_ 'loop:proposal' })
+$s = Get-ProposalSlots -Cap 5 -Issues @(1..7 | ForEach-Object { Iss $_ 'loop:proposal' })
 Check ($s.Free -eq 0) 'over the cap (e.g. after lowering it) -> free 0, never negative'
-$s = Get-ProposalSlots -Issues @()
+$s = Get-ProposalSlots -Cap 5 -Issues @()
 Check ($s.Free -eq 5 -and $s.NewThisRun -eq 3 -and $s.MayOpenSpec) 'none open -> 5 free, at most 3 new this run, a spec allowed'
-$s = Get-ProposalSlots -Issues @((Iss 1 'loop:product-review'), (Iss 2 'loop:proposal', 'loop:failed'))
+$s = Get-ProposalSlots -Cap 5 -Issues @((Iss 1 'loop:product-review'), (Iss 2 'loop:proposal', 'loop:failed'))
 Check ($s.Free -eq 5 -and $s.Open -eq 1) 'only loop:proposal issues count; a failed one (even unapproved) holds no slot'
-$s = Get-ProposalSlots -Issues @([pscustomobject]@{ number = 9; labels = @('loop:proposal') })
+$s = Get-ProposalSlots -Cap 5 -Issues @([pscustomobject]@{ number = 9; labels = @('loop:proposal') })
 Check ($s.AwaitingReview -contains 9) 'labels as plain strings work too'
 
 # ---- specs hold slots like proposals ------------------------------------------------------------------
-$s = Get-ProposalSlots -Issues @((Iss 70 'loop:proposal', 'loop:spec'), (Iss 71 'loop:proposal'))
+$s = Get-ProposalSlots -Cap 5 -Issues @((Iss 70 'loop:proposal', 'loop:spec'), (Iss 71 'loop:proposal'))
 Check ($s.Free -eq 3 -and ($s.SpecsAwaiting -join ',') -eq '70' -and -not $s.MayOpenSpec) 'an unapproved spec takes ONE slot; a second spec is not allowed while it waits'
-$s = Get-ProposalSlots -Issues @((Iss 70 'loop:proposal', 'loop:spec', 'approved'), (Iss 72 'loop:proposal'))
+$s = Get-ProposalSlots -Cap 5 -Issues @((Iss 70 'loop:proposal', 'loop:spec', 'approved'), (Iss 72 'loop:proposal'))
 Check ($s.Free -eq 4 -and $s.SpecsAwaiting.Count -eq 0 -and $s.MayOpenSpec) 'an approved spec holds no slot; a new spec is allowed again'
-$s = Get-ProposalSlots -Issues @((Iss 70 'loop:proposal', 'loop:spec', 'approved'), (Iss 73 'loop:proposal'), (Iss 74 'loop:proposal'), (Iss 75 'loop:proposal'), (Iss 76 'loop:proposal'), (Iss 77 'loop:proposal'))
+$s = Get-ProposalSlots -Cap 5 -Issues @((Iss 70 'loop:proposal', 'loop:spec', 'approved'), (Iss 73 'loop:proposal'), (Iss 74 'loop:proposal'), (Iss 75 'loop:proposal'), (Iss 76 'loop:proposal'), (Iss 77 'loop:proposal'))
 Check ($s.Free -eq 0 -and -not $s.MayOpenSpec) 'its open slices hold slots like any proposal; full -> nothing new'
 
 # ---- spec bodies, slice links, the spec plan ----------------------------------------------------------
@@ -498,7 +503,7 @@ Check (-not $d.Eligible -and (Why $d) -match 'added to and removed') '`approved`
 $d = Vs $s4 -Edited '2026-11-22T02:00:00Z'
 Check (-not $d.Eligible -and (Why $d) -match 'body edited') 'slice body edited after it was opened -> not auto-approved'
 # slots and the notice
-$sv = Get-ProposalSlots -Issues @((Iss 108 'loop:proposal', 'loop:spec', 'approved'), (Iss 117 'loop:proposal'), (Iss 118 'loop:proposal')) -ApprovedViaSpec @(117)
+$sv = Get-ProposalSlots -Cap 5 -Issues @((Iss 108 'loop:proposal', 'loop:spec', 'approved'), (Iss 117 'loop:proposal'), (Iss 118 'loop:proposal')) -ApprovedViaSpec @(117)
 Check (($sv.AwaitingReview -join ',') -eq '118' -and $sv.Free -eq 4) "an auto-approved slice holds no proposal slot (got awaiting $($sv.AwaitingReview -join ','))"
 $nt = Format-ViaSpecNotice -Spec 108 -ApprovedAt '2026-11-20T17:00:00Z' -Who 'Ve' -Marker $mk
 Check ($nt.StartsWith($mk) -and $nt.Contains($script:ViaSpecMarker) -and $nt -match 'Auto-approved via spec #108 \(approved by Ve on 2026-11-20\)\. Comment `/hold` to stop\.') "notice text (got: $nt)"
@@ -873,7 +878,7 @@ $cs = Get-RequestChildState (Kid -State 'closed' -L 'loop:proposal', 'loop:deplo
 Check ($cs.Done -and $cs.Deployed) 'child state: deployed'
 
 # children take no proposal slots; requests bypass the daily caps but not the budget
-$s = Get-ProposalSlots -Issues @((Iss 171 'loop:proposal'), (Iss 172 'loop:proposal'), (Iss 180 'loop:proposal')) -RequestChildren @(171, 172)
+$s = Get-ProposalSlots -Cap 5 -Issues @((Iss 171 'loop:proposal'), (Iss 172 'loop:proposal'), (Iss 180 'loop:proposal')) -RequestChildren @(171, 172)
 Check (($s.AwaitingReview -join ',') -eq '180' -and $s.Free -eq 4) "request children hold no slot (awaiting $($s.AwaitingReview -join ','))"
 $cnt = Get-DailyCounts -State ([pscustomobject]@{ date = (Get-Date).ToString('yyyy-MM-dd'); intake = 6; build = 8 })
 Check (-not (Get-DailyCapDecision -Kind 'intake' -Counts $cnt -Config (Get-SessionConfig $null)).Allowed) 'intake has its own daily cap (6)'
@@ -964,24 +969,32 @@ if ($cleared.Count -eq 1) { $cr = [IO.File]::ReadAllText($cleared[0].FullName) |
 Check ((Test-Path -LiteralPath (Join-Path $tmp 'logs\needs-ve.log')) -and ([IO.File]::ReadAllText((Join-Path $tmp 'logs\needs-ve.log')) -match 'cleared needs-ve:20261123-183500')) 'the clear is logged in logs\needs-ve.log'
 Check (-not (Get-NeedsVeState -Path $homeNv).Blocked) 'after the clear nothing is blocked'
 
-# run-loop.ps1 itself refuses while the flag is set: no session, no queue, no drain.json, lock released (FULL and PROPOSE_ONLY)
+# run-loop.ps1 while the flag is set (Ve, 2026-12-03: it pauses this loop's deploys only): a FULL run is downgraded to
+# PROPOSE_ONLY, a PROPOSE_ONLY run carries on; neither stops with FAILED NEEDS VE, drain.json is not written, the lock
+# is released and the flag stays (only Ve clears it). The fake claude path makes the run fail at the preflight, after
+# the needs-Ve decision.
 foreach ($ra in @(@(), @('-ProposeOnly'))) {
     [void](Set-NeedsVeFlag -Path $homeNv -Record $nvr)
     Get-ChildItem -LiteralPath (Join-Path $tmp 'logs') -Filter 'run-*' -ErrorAction SilentlyContinue | Remove-Item -Force
     $o = & "$PSHOME\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'run-loop.ps1') @ra -ClaudeExe 'C:\nonexistent\claude.exe' 2>&1 | ForEach-Object { "$_" }
-    $code = $LASTEXITCODE
-    $sumF = @(Get-ChildItem -LiteralPath (Join-Path $tmp 'logs') -Filter 'run-*.summary.txt' -ErrorAction SilentlyContinue)
-    $rdF = @(Get-ChildItem -LiteralPath (Join-Path $tmp 'logs') -Filter 'run-*.rundata.json' -ErrorAction SilentlyContinue)
-    $sumT = ''; if ($sumF.Count -eq 1) { $sumT = [IO.File]::ReadAllText($sumF[0].FullName) }
-    $rdJ = $null; if ($rdF.Count -eq 1) { $rdJ = [IO.File]::ReadAllText($rdF[0].FullName) | ConvertFrom-Json }
+    $logF = @(Get-ChildItem -LiteralPath (Join-Path $tmp 'logs') -Filter 'run-*.log' -ErrorAction SilentlyContinue)
+    $logT = ''; if ($logF.Count -eq 1) { $logT = [IO.File]::ReadAllText($logF[0].FullName) }
     $what = "run-loop $($ra -join ' ')".Trim()
-    Check ($code -eq 1 -and $sumT -match 'LOOP-RESULT: FAILED NEEDS VE' -and $sumT -match 'clear-needs-ve\.ps1') "$what with the flag set: exit 1, LOOP-RESULT FAILED NEEDS VE with the clear command (exit $code)"
-    Check ($rdJ -and -not $rdJ.claudeStarted -and $rdJ.needsVe.set -and $rdJ.totals.Cost -eq 0) "${what}: run data says no claude session, `$0, needsVe set"
+    if ($ra.Count -eq 0) { Check ($logT -match 'needs-ve: deploys paused, running as PROPOSE_ONLY' -and $logT -match 'NEEDS VE since') "${what} with the flag set: downgraded to PROPOSE_ONLY, says why" }
+    else { Check ($logT -match 'needs-ve: deploys paused .*a PROPOSE_ONLY run deploys nothing') "${what} with the flag set: carries on (deploys nothing anyway)" }
+    Check ($logT -notmatch 'FAILED NEEDS VE' -and $logT -match 'missing C:\\nonexistent\\claude\.exe') "${what}: does not stop on the flag; it reaches the preflight"
     Check (-not (Test-Path -LiteralPath (Join-Path $tmp 'state\drain.json'))) "${what}: drain.json is not written"
     Check (-not (Test-Path -LiteralPath (Join-Path $tmp 'lock\run.lock'))) "${what}: the lock is released"
     Check (Test-Path -LiteralPath $homeNv) "${what}: the flag is still set afterwards (only Ve clears it)"
     Remove-Item -LiteralPath $homeNv -Force
 }
+# the flag pauses deploy work only: $Work 'other' (proposals, request planning) is never blocked, even fail closed
+$b = Get-NeedsVeBlock -Exists $true -Text $nvt -Kind 'refill' -Work 'other'
+Check (-not $b.Blocked -and $b.Set -and $b.Key -eq 'needs-ve:20261123-183500' -and $b.Reason -like 'refill goes ahead (deploys paused): NEEDS VE*#39*') "Work other: not blocked, says deploys are paused ($($b.Reason))"
+Check (-not (Get-NeedsVeBlock -Exists $true -Text 'garbage {' -Work 'other').Blocked) 'Work other with an unreadable flag: not blocked'
+Check ((Get-NeedsVeBlock -Exists $true -Text 'garbage {' -Work 'deploy').Blocked) 'Work deploy with an unreadable flag: blocked (fail closed)'
+Check ((Get-NeedsVeBlock -Exists $true -Text $nvt -Work 'anything-else').Blocked) 'any Work but other counts as deploy (blocked)'
+Check (-not (Get-NeedsVeBlock -Exists $false -Work 'deploy').Set) 'no flag: Set is false'
 
 # the approval watcher keeps a literal copy of Get-NeedsVeBlock and reads this loop's flag file
 if (Test-Path -LiteralPath $watchRef) {
