@@ -101,6 +101,20 @@
   gap: var(--v2-space-3);
 }
 
+/* "+ Want" and "✓ Wanted" share one cell, so the button never changes width. */
+.wantLabel {
+  display: grid;
+  justify-items: center;
+}
+
+.wantLabel > span {
+  grid-area: 1 / 1;
+}
+
+.wantHidden {
+  visibility: hidden;
+}
+
 /* Desktop: the row stays in the details column's width, not the window's. */
 .browse {
   max-width: calc(var(--v2-space-7) * 15);

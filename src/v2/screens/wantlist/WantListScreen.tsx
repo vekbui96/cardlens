@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLibrary } from "../../../app/LibraryProvider.tsx";
 import { useSets } from "../../../hooks/useSets.ts";
 import { printingsCache } from "../../../storage/caches.ts";
+import { isChasing, readGoals } from "../../../storage/goals.ts";
 import { Chip, Panel, Stack } from "../../primitives/index.ts";
+import { ChasedSets } from "./ChasedSets.tsx";
 import { CopyWantList } from "./CopyWantList.tsx";
 import { SetSkeleton, WantSetSection, type SectionKind } from "./WantSetSection.tsx";
+import { WantedCards } from "./WantedCards.tsx";
 import {
   WANT_SORT_LABELS,
   applyWantFilters,
@@ -22,6 +25,9 @@ import styles from "./wantlist.module.css";
 /** Sets fetched at once. Cached ones go first and settle at once, so this caps network work only. */
 const CONCURRENT = 3;
 
+/** A chased set with nothing owned; one array, so a section's memo stays put. */
+const NONE_OWNED: readonly string[] = [];
+
 interface StartedSet {
   setId: string;
   setName: string;
@@ -36,10 +42,10 @@ interface SectionState {
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /**
- * The Want list: every card missing from the sets you have started, grouped by
- * set, with what finishing would cost.
+ * The Want list: every card missing from the sets you have started or are
+ * chasing, grouped by set, with what finishing would cost.
  *
- * Only sets with at least one owned card are fetched, each through the Set
+ * Only sets with at least one owned card, or a goal, are fetched, each through the Set
  * screen's own data path (one request a set, cached printings first), and at
  * most `CONCURRENT` uncached sets at a time, cached ones first, so opening this
  * never fans out across the whole catalog at once. Each set loads, fails and
@@ -47,23 +53,29 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
  * sets are still on the way, so a partial total never passes for a full one.
  */
 export function WantListScreen() {
-  const { ownedCountsBySet, ownedNumbersBySet } = useLibrary();
+  const { ownedCountsBySet, ownedNumbersBySet, ownedFinishes } = useLibrary();
   const { data: sets } = useSets();
 
+  // Device-local goals, read once per visit: they are changed on the Set and card screens.
+  const [goals] = useState(readGoals);
+  const wanted = goals.cards.filter((cardId) => ownedFinishes(cardId).length === 0);
+
+  // Every listed set: started (a card owned) or chased.
   const started = useMemo<StartedSet[]>(() => {
     if (!sets) return [];
     return sets
-      .filter((set) => (ownedCountsBySet[set.id] ?? 0) > 0)
+      .filter((set) => (ownedCountsBySet[set.id] ?? 0) > 0 || isChasing(goals, set.id))
       .map((set) => {
+        const count = ownedCountsBySet[set.id] ?? 0;
         const owned = ownedNumbersBySet[set.id];
         return {
           setId: set.id,
           setName: set.name,
           // Home's rule: numbers that do not add up to the cards held are not used.
-          ownedNumbers: owned && owned.length === ownedCountsBySet[set.id] ? owned : null,
+          ownedNumbers: count === 0 ? NONE_OWNED : owned && owned.length === count ? owned : null,
         };
       });
-  }, [sets, ownedCountsBySet, ownedNumbersBySet]);
+  }, [sets, goals, ownedCountsBySet, ownedNumbersBySet]);
 
   // Cached printings first: they paint at once and cost nothing.
   const startOrder = useMemo(
@@ -226,7 +238,24 @@ export function WantListScreen() {
         </Stack>
       ) : null}
 
-      {sets === undefined ? <SetSkeleton setName="Sets" /> : null}
+      {sets === undefined ? (
+        <SetSkeleton setName="Sets" />
+      ) : (
+        <ChasedSets
+          rows={started
+            .filter((s) => isChasing(goals, s.setId))
+            .map((s) => ({
+              setId: s.setId,
+              setName: s.setName,
+              kind: states[s.setId]?.kind ?? "loading",
+              want: states[s.setId]?.want ?? null,
+            }))}
+          total={totals.total}
+          partial={(loading ?? 0) > 0 || failed > 0}
+        />
+      )}
+
+      <WantedCards cardIds={wanted} />
 
       {started.map((set) =>
         allowed.has(set.setId) ? (

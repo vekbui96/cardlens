@@ -622,6 +622,8 @@ function Reset-Clone {
     Invoke-Git -Repo $script:Clone -Arguments @('checkout', '-f', '-B', 'main', 'origin/main') -Quiet | Out-Null
     Invoke-Git -Repo $script:Clone -Arguments @('reset', '--hard', 'origin/main') -Quiet | Out-Null
     Invoke-Git -Repo $script:Clone -Arguments @('clean', '-fdx', '-e', 'node_modules', '-e', '.cache') -Quiet | Out-Null
+    # one fresh npm ci per build (test-gate.ps1 skips later installs of the same build while the lockfile is unchanged)
+    Remove-Item -LiteralPath (Join-Path $script:Clone 'node_modules\.loop-install-stamp') -Force -ErrorAction SilentlyContinue
     return (Get-GitValue -Repo $script:Clone -Arguments @('rev-parse', 'origin/main'))
 }
 
@@ -635,8 +637,8 @@ function New-SessionPrompt {
     $lines = @()
     switch ($Kind) {
         'build' {
-            # sections 1 (labels) and 4 (gates summary) are left out: section 3 has every command a build needs
-            $sections = @(0, 2, 3, 6)
+            # sections: gate-rules.ps1 $PromptSections (one map for the runner and the tests)
+            $sections = Get-PromptSections $Kind
             $retry = 'no'; if (@($Q.retry) -contains $Issue) { $retry = 'yes: the ONE automatic retry (section 3 steps 4 and 6)' }
             $lines += "# CardLens innovation loop run ${RunId}: build session for issue #$Issue"
             $lines += ''
@@ -651,12 +653,12 @@ function New-SessionPrompt {
             $su = 'no'; if ($ServerUsed) { $su = "yes ($ServerUsed): at most one server deploy per run, so if this change needs one, skip it (section 3 step 3)" }
             $lines += "- SERVER_DEPLOYED_THIS_RUN: $su"
             if ($BuiltLine) { $lines += "- EARLIER_THIS_RUN: $BuiltLine" }
-            if ($script:PreviewOn) { $lines += '- PREVIEW_QA: on   (section 3 step 9a: after WAIT-CI PASS on a user-facing PR, print LOOP-PR-READY and end; the runner previews the PR, QA drives it, then a new session merges or fixes)' }
+            if ($script:PreviewOn) { $lines += '- PREVIEW_QA: on   (section 3 step 9a: after WAIT-CI PASS on a PR that changes a front-end file, print LOOP-PR-READY and end; a server-only PR merges at once; the runner previews the PR, QA drives it, then a new session merges or fixes)' }
             else { $lines += "- PREVIEW_QA: off   ($($script:PreviewWhy)): merge after WAIT-CI PASS as section 3 step 9 says" }
             $lines += @($ExtraLines)
         }
         'propose' {
-            $sections = @(0, 1, 2, 5, 6)
+            $sections = Get-PromptSections $Kind
             $lines += "# CardLens innovation loop run ${RunId}: proposal session (Phase B)"
             $lines += ''
             $lines += '- JOB: Phase B only (section 5): open the approved specs'' next slices, then new proposals, within the slots. Build, merge and deploy nothing. Then end (section 6).'
@@ -666,7 +668,7 @@ function New-SessionPrompt {
         }
         'observe' {
             # Phase 2: the runner-built input (product-intel.ps1 Format-ObserverInput) is in $ExtraLines
-            $sections = @(0, 2, 10)
+            $sections = Get-PromptSections $Kind
             $lines += "# CardLens innovation loop run ${RunId}: Observer session (Phase B, part 1)"
             $lines += ''
             $lines += '- JOB: look at what changed and report findings as one JSON object (section 10). Read-only: no GitHub writes, no innovation script, files only in WORK. Propose, build, merge and deploy nothing. Then end (section 10 step 4).'
@@ -675,7 +677,7 @@ function New-SessionPrompt {
         }
         'pm' {
             # Phase 2: preferences, findings, decisions and opportunities (product-intel.ps1 Format-PmInput) in $ExtraLines
-            $sections = @(0, 1, 2, 5, 6, 11)
+            $sections = Get-PromptSections $Kind
             $lines += "# CardLens innovation loop run ${RunId}: product manager session (Phase B, part 2)"
             $lines += ''
             $lines += '- JOB: the PM (section 11 over section 5): rank the opportunities from the findings and decisions below, then open the approved specs'' next slices and new proposals within the slots, each citing a finding or decision (loop-refs line). Build, merge and deploy nothing. Then end (section 11 step 5).'
@@ -686,7 +688,7 @@ function New-SessionPrompt {
         }
         'qa' {
             # Phase 3: the runner-built input (product-qa.ps1 Format-QaInput) is in $ExtraLines
-            $sections = @(0, 2, 12)
+            $sections = Get-PromptSections $Kind
             $lines += "# CardLens innovation loop run ${RunId}: QA session for deployed issue #$Issue"
             $lines += ''
             $lines += '- JOB: check the acceptance criteria below on the LIVE site and report one JSON object (section 12). Read-only: no gh, no innovation script, no POST/PUT/DELETE, no token; files only in WORK and ARTIFACTS. Never roll back. Then end (section 12 step 4).'
@@ -694,7 +696,7 @@ function New-SessionPrompt {
         }
         'qapreview' {
             # the preview QA session before the merge (preview-rules.ps1 Format-PreviewQaInput in $ExtraLines)
-            $sections = @(0, 2, 14)
+            $sections = Get-PromptSections $Kind
             $lines += "# CardLens innovation loop run ${RunId}: preview QA session for PR of issue #$Issue (before the merge)"
             $lines += ''
             $lines += '- JOB: check the acceptance criteria below on the PR PREVIEW (mock data) with the preview browser, look for regressions, and report one JSON object (section 14). No gh, no other innovation script, no POST/PUT/DELETE, no token, never the live API; files only in WORK and ARTIFACTS. Then end (section 14 step 5).'
@@ -702,14 +704,14 @@ function New-SessionPrompt {
         }
         'ux' {
             # Phase 3: the runner-built input (product-qa.ps1 Format-UxInput) is in $ExtraLines
-            $sections = @(0, 2, 13)
+            $sections = Get-PromptSections $Kind
             $lines += "# CardLens innovation loop run ${RunId}: UX review session$(if ($Issue -gt 0) { " for deployed issue #$Issue" } else { ' (weekly sample)' })"
             $lines += ''
             $lines += '- JOB: review the live screens below and report UX findings with measurable recommendations as one JSON object (section 13). Read-only: no gh, no innovation script, no POST/PUT/DELETE, no token; files only in WORK and ARTIFACTS. Then end (section 13 step 4).'
             $lines += @($ExtraLines)
         }
         'review' {
-            $sections = @(0, 1, 2, 5, 6, 7)
+            $sections = Get-PromptSections $Kind
             $lines += "# CardLens innovation loop run ${RunId}: weekly product review session"
             $lines += ''
             $lines += '- JOB: the weekly product review (section 7). Read-only; build, merge and deploy nothing. Then end (section 6).'
@@ -717,7 +719,7 @@ function New-SessionPrompt {
             $lines += "- PRODUCT: $product"
         }
         'intake' {
-            $sections = @(0, 1, 2, 5, 6, 8)
+            $sections = Get-PromptSections $Kind
             $rq = $RequestInfo
             $lines += "# CardLens innovation loop run ${RunId}: intake session for Ve's request #$Issue"
             $lines += ''
@@ -1460,7 +1462,7 @@ function Invoke-PreviewQaSession {
     param([int]$Issue, [int]$Pr, [string]$Sha, [string]$Url, [int]$Port, [int]$Round, $Crit, $Scope, [string[]]$DiffStat = @(), [string]$Title = '', $WfMap)
     $res = [pscustomobject]@{ Verdict = 'error'; Qa = $null; Why = ''; Cost = $null; Shots = '' }
     $c = $Cfg.qa
-    $sm = Get-SessionModel -Kind 'qa' -Config $Cfg -Override $Model
+    $sm = Get-SessionModel -Kind 'qapreview' -Config $Cfg -Override $Model
     $b = Get-PlanBudget
     if ($b.Verdict -eq 'hold' -or -not (Test-BudgetAllowsModel -Verdict $b.Verdict -Model $sm)) { $res.Why = "$($b.Reason) does not allow the QA session"; return $res }
     if ((Get-CapLeft 'qa') -eq 0) { $res.Why = 'the daily qa session cap is reached'; return $res }
@@ -1504,7 +1506,7 @@ function Invoke-PreviewRound {
         if ("$($p.head.sha)" -ne $Sha) { Write-Log "preview #${Issue}: the marker named $Sha but PR #$Pr's head is $($p.head.sha); previewing the head" 'WARN'; $out.Sha = "$($p.head.sha)" }
         $files = @(Get-GhJson @('api', "repos/$($script:Repo)/pulls/$Pr/files?per_page=100") | ForEach-Object { $_ } | Where-Object { $_ } | ForEach-Object { $_.filename; $_.previous_filename } | Where-Object { $_ })
         $scope = Get-QaScope -Files $files
-        if (-not $scope.UserFacing) { $out.Gate = 'skipped'; $out.Why = $scope.Reason; return $out }
+        if (-not $scope.UserFacing -or -not $scope.PreviewNeeded) { $out.Gate = 'skipped'; $out.Why = $scope.PreviewWhy; return $out }
         $iss = Get-GhJson @('api', "repos/$($script:Repo)/issues/$Issue")
         $comments = @(Get-GhJson @('api', "repos/$($script:Repo)/issues/$Issue/comments?per_page=100") | ForEach-Object { $_ } | Where-Object { $_ })
         $crit = Select-IssueCriteria -Comments $comments -Body "$($iss.body)" -Owner $script:Owner -Marker $script:Marker -Workflows @($wf.Keys)

@@ -74,6 +74,15 @@ Check ($sc.UserFacing -and -not $sc.UiChanged) 'scope: a server-only change gets
 $sc = Get-QaScope -Files @('src/v2/screens/home/HomeScreen.tsx', 'e2e/visual.spec.ts-snapshots/home-390.png') -DeployRec ([pscustomobject]@{ expectString = ''; noVisibleString = '' })
 Check ($sc.UiChanged -and @($sc.Snapshots).Count -eq 1) 'scope: an updated visual baseline means the UI changed'
 Check ((Get-QaScope -Files @('src/v2/tokens.css')).UiChanged) 'scope: no deploy record -> a UI file decides'
+# preview QA before the merge only when the mock-data preview can show the change (2026-12-03, faster gate)
+$sc = Get-QaScope -Files @('server/catalogPrices.ts', 'server/catalogPrices.test.ts', 'deploy/compose.yaml', 'Dockerfile')
+Check ($sc.UserFacing -and -not $sc.PreviewNeeded -and $sc.PreviewWhy -match 'no front-end file') "preview: a server/deploy-only PR needs no preview ($($sc.PreviewWhy))"
+foreach ($pf in 'src/storage/printings.ts', 'public/manifest.webmanifest', 'index.html', 'package.json', 'vite.config.ts', 'scripts/check-v2-split.mjs', 'something/new.ts') {
+    Check ((Get-QaScope -Files @('server/index.ts', $pf)).PreviewNeeded) "preview: $pf next to a server change still gets the preview"
+}
+Check (-not (Get-QaScope -Files @('docs/x.md', 'e2e/a.spec.ts')).PreviewNeeded) 'preview: a non-user-facing PR needs none'
+$mpr = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'merge-pr.ps1')); $rlp = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'run-loop.ps1'))
+Check ($mpr -match '-UserFacing \(\$pvScope\.UserFacing -and \$pvScope\.PreviewNeeded\)' -and $rlp -match '-not \$scope\.PreviewNeeded') 'runner and merge-pr use the same preview rule'
 
 # ---- cursors -----------------------------------------------------------------------------------------------------
 $cur = New-ProductCursors
@@ -231,7 +240,7 @@ Check ((@(Select-UiPreferences $prefs) | ForEach-Object { $_.id }) -join ',' -eq
 
 # ---- config, caps, precheck ------------------------------------------------------------------------------------------------
 $cfg = Get-SessionConfig ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'sessions.json')) | ConvertFrom-Json)
-Check ($cfg.qa.model -like 'claude-sonnet*' -and [int]$cfg.qa.maxTurns -eq 25 -and [double]$cfg.qa.maxBudgetUsd -eq 0.5) 'sessions.json: qa is Sonnet, 25 turns, $0.50'
+Check ($cfg.qa.model -like 'claude-haiku*' -and $cfg.qa.previewModel -like 'claude-sonnet*' -and [int]$cfg.qa.maxTurns -eq 25 -and [double]$cfg.qa.maxBudgetUsd -eq 0.5) 'sessions.json: live qa Haiku, preview qa Sonnet (2026-12-03), 25 turns, $0.50'
 Check ($cfg.ux.model -like 'claude-sonnet*' -and [int]$cfg.ux.maxTurns -eq 25 -and [double]$cfg.ux.maxBudgetUsd -eq 0.5) 'sessions.json: ux is Sonnet, 25 turns, $0.50'
 $opts = Get-LoopOptions ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'sessions.json')) | ConvertFrom-Json)
 Check ($opts.Contains('qaUx') -and [int]$opts.uxStaleDays -eq 30 -and [int]$opts.uxSampleDays -eq 7) 'sessions.json: options.qaUx and the sample settings exist'

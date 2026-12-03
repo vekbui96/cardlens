@@ -434,9 +434,11 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
    gate for every change: you do not run the Playwright suite locally** (merge-pr.ps1 requires CI's
    Playwright E2E and v2 Visual Regression jobs green on the PR's exact head; `test-gate.ps1 -Step e2e`
    exists for Ve's manual use only, do not run it).
-   - `<SCRIPTS>\test-gate.ps1 -Issue <n> -Step all -ExpectString "<string>"`: npm ci + the Playwright
-     browser, Prettier (`format`, enforced by CI), `npm run verify` (format:check, typecheck, lint, check:v2,
-     ~1,250 unit tests), and a Pages-style build whose `index.html` must reference
+   - `<SCRIPTS>\test-gate.ps1 -Issue <n> -Step all -ExpectString "<string>"`: npm ci (skipped when this
+     build's node_modules already matches the lockfile) + the Playwright browser, Prettier (`format`, enforced
+     by CI), typecheck, lint, check:v2, the unit tests your diff can reach (the full suite for any `src/` or
+     config change, `server/` tests for a server-only change; CI always runs all of them; `-FullUnit` runs
+     all locally), and a Pages-style build whose `index.html` must reference
      `/cardlens/assets/index-*.js` and whose chunks (JS or CSS) must contain the string, which the live site
      must not serve yet. Last line `TEST-GATE PASS`. The gate records the verified string together with the
      exact front-end content it built (`state\gate-build-<n>.json`); merge-pr.ps1 merges only with that
@@ -449,8 +451,14 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
      change is served: give it a visible string. Never use it to skip the string for a visible change.
      For quick iteration on one test file: `-Step unit -UnitFilter <file>`.
    - If you changed anything a v2 visual snapshot covers (`src/v2/`, `src/web/`, shared UI): run
-     `<SCRIPTS>\update-snapshots.ps1 -Issue <n>` in the BACKGROUND. It lists the baseline PNGs that
-     changed. **Read every changed PNG** and confirm the change is the one you intended and nothing else
+     `<SCRIPTS>\update-snapshots.ps1 -Issue <n> -Specs <spec>[,<spec>]` in the BACKGROUND, naming the
+     `e2e/v2/<name>.spec.ts` file(s) of the screen(s) you changed (about 1-2 minutes instead of 4-5 for every
+     baseline; CI's v2 Visual Regression job still compares EVERY baseline, so a screen you did not mean to
+     change still fails there). Leave `-Specs` out for shared UI used on many screens (tokens, the shell,
+     shared components). **Start it before the local gate and run `test-gate.ps1 -Step all` in the
+     foreground while it runs:** the baselines are taken on the docker-host VM from a copy of the clone made
+     when the script starts, so the two do not interfere (the gate's install step skips `npm ci` when
+     node_modules already matches the lockfile). It lists the baseline PNGs that changed. **Read every changed PNG** and confirm the change is the one you intended and nothing else
      moved; commit those files with your change BEFORE opening the PR (CI compares against them). A
      baseline that changed for a screen you did not touch means something is wrong: stop and investigate.
      These regenerated baselines are your "after" screenshots (and a new case's first commit your
@@ -562,7 +570,9 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
    - `MERGE-PR REFUSED ...` or `CI-TIMEOUT` (exit 4): nothing was merged. Go to Failure (no rollback
      needed; leave the PR open).
 
-   **9a. Preview and QA before the merge (PREVIEW_QA on).** After `WAIT-CI PASS` on a user-facing PR, progress
+   **9a. Preview and QA before the merge (PREVIEW_QA on).** After `WAIT-CI PASS` on a PR that changes a front-end
+   file (anything user-facing outside `server/`, `deploy/`, `Dockerfile`; a server-only PR has nothing the mock-data
+   preview could show, so merge it as in step 9 right away), progress
    `ci` ok, then print this line on its own as plain assistant text (not in a command, file or code block), with
    the head's full 40-character sha from `git -C "<CLONE>" rev-parse HEAD`:
    `LOOP-PR-READY <ISSUE> <pr#> <sha>`

@@ -1,8 +1,8 @@
 import { VersionedStore } from "./versioned.ts";
 
 /**
- * Collecting goals: which sets the collector is chasing, and (reserved for a
- * later slice) single cards they want.
+ * Collecting goals: which sets the collector is chasing, and single cards they
+ * want.
  *
  * Device-local only. The key is `cardlens:v1:goals:v1`; the trailing `:v1`
  * versions this value alone. It is NOT part of sync (sync sends the collection
@@ -22,7 +22,7 @@ export interface ChasedSet {
 export interface GoalsState {
   v: 1;
   sets: ChasedSet[];
-  /** Reserved for the want-list slice: ids of wanted single cards. */
+  /** Ids of wanted single cards. */
   cards: string[];
 }
 
@@ -74,6 +74,19 @@ export function writeGoals(state: GoalsState, given?: VersionedStore): boolean {
 
 export function isChasing(state: GoalsState, setId: string): boolean {
   return state.sets.some((s) => s.setId === setId);
+}
+
+export function isWanted(state: GoalsState, cardId: string): boolean {
+  return state.cards.includes(cardId);
+}
+
+/** Want one card. Pure; wanting it twice keeps one entry. */
+export function wantCard(state: GoalsState, cardId: string): GoalsState {
+  return isWanted(state, cardId) ? state : { ...state, cards: [...state.cards, cardId] };
+}
+
+export function unwantCard(state: GoalsState, cardId: string): GoalsState {
+  return { ...state, cards: state.cards.filter((c) => c !== cardId) };
 }
 
 /** Start chasing a set (or change its scope). Pure: returns the new state. */

@@ -11,6 +11,8 @@
 
   Get-CiVerdict       are the required CI jobs on the PR head green, still running, failed, or unacceptable?
   Get-FlakyRerunVerdict  may a failed CI run get its one rerun of failed jobs (known-flaky e2e specs only)?
+  Get-UnitTestScope / Get-InstallStamp  test-gate.ps1's faster local gate: which unit tests a diff needs
+                      locally (CI always runs them all), and whether node_modules already matches the lockfile
   Get-GapDecision     which protected paths between the live server and a PR / merge block it?
   Get-ProposalSlots   how many proposals await review, and how many may still be opened (the ONE cap rule)?
   Get-SpecPlan        an approved spec's slices: opened, still to open, done? (Format-SpecProgress: its checklist)
@@ -71,6 +73,42 @@ function Get-CiVerdict {
     return [pscustomobject]@{ State = $state; Summary = ($lines -join '; '); Failed = @($failed); Refuse = @($refuse) }
 }
 
+# test-gate.ps1's local unit tests (Ve, 2026-12-03: affected tests locally, the full suite stays in CI and stays
+# the merge gate). Vitest's own `--changed` / `related` cannot be used here: its import analysis fails on the
+# repo's `import.meta.glob("...index.html", { query: "?raw" })` tests. So the selection is by directory, which is
+# sound because src/ never imports server/ (test-gate.ps1 re-checks that with git grep before narrowing):
+#   full    anything under src/ (server imports shared src/ code), root config (package*.json, vite/vitest/ts
+#           config, .npmrc), public/, scripts/, or any path not listed below
+#   server  only server/ plus paths with no unit-test impact          -> `vitest run server/`
+#   none    only paths with no unit-test impact (e2e/, docs, markdown, innovation/, .github/, .claude/,
+#           deploy/, Dockerfile, visual baselines)                      -> no unit tests locally
+# -Files: repo-relative paths that differ from origin/main (committed, staged, unstaged and untracked).
+$script:UnitNoImpactRx = @('^e2e/', '^docs/', '\.md$', '^innovation/', '^\.github/', '^\.claude/', '^\.husky/', '^deploy/', '^Dockerfile$', '^\.dockerignore$', '(^|/)[^/]*-snapshots/.*\.png$', '^LICENSE')
+function Get-UnitTestScope {
+    param([string[]]$Files = @())
+    $fs = @($Files | Where-Object { "$_".Trim() } | ForEach-Object { ("$_" -replace '\\', '/').Trim() } | Sort-Object -Unique)
+    if ($fs.Count -eq 0) { return [pscustomobject]@{ Scope = 'none'; Why = 'no file differs from origin/main' } }
+    $server = @(); $other = @()
+    foreach ($f in $fs) {
+        if (@($script:UnitNoImpactRx | Where-Object { $f -match $_ }).Count -gt 0) { continue }
+        if ($f -match '^server/') { $server += $f; continue }
+        $other += $f
+    }
+    if ($other.Count -gt 0) { return [pscustomobject]@{ Scope = 'full'; Why = "full suite: $($other.Count) file(s) outside server/ can reach any test (e.g. $($other[0]))" } }
+    if ($server.Count -gt 0) { return [pscustomobject]@{ Scope = 'server'; Why = "server/ only ($($server.Count) file(s)): vitest run server/ (src/ never imports server/; CI runs the full suite)" } }
+    return [pscustomobject]@{ Scope = 'none'; Why = "no file a unit test can reach ($($fs.Count) file(s): tests, docs, e2e, deploy or loop files; CI runs the full suite)" }
+}
+
+# node_modules matches the lockfile when the stamp test-gate.ps1 wrote after its last successful `npm ci` holds the
+# same lockfile hash and Node version. run-loop.ps1 Reset-Clone deletes the stamp, so every build starts with one
+# fresh `npm ci`; later installs of the same build (the `-Step all` gate, fix rounds) skip it when nothing changed.
+function Get-InstallStamp {
+    param([string]$LockText, [string]$NodeVersion)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $h = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(("$LockText" -replace "`r`n", "`n"))) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+    return "lock=$h node=$("$NodeVersion".Trim())"
+}
+
 # Specs with known timing flakiness in CI (bulk-mark timing window, the Target specs). A failed run may get
 # ONE rerun of its failed jobs, and only when every failing spec is one of these.
 $script:FlakySpecs = @('e2e/bulk-mark.spec.ts', 'e2e/v2/target-sealed.spec.ts')
@@ -82,7 +120,8 @@ function Get-FlakyRerunVerdict {
     $specs = @([regex]::Matches("$FailedLog", '(?<![\w/.-])((?:e2e/)?(?:[\w.-]+/)*[\w.-]+\.spec\.ts)') | ForEach-Object {
             $s = $_.Groups[1].Value.Replace('\', '/'); if (-not $s.StartsWith('e2e/')) { $s = "e2e/$s" }; $s } | Select-Object -Unique)
     if ($RunAttempt -gt 1) { return [pscustomobject]@{ Allowed = $false; Reason = "run already re-run (attempt $RunAttempt); only one rerun per run"; Specs = $specs } }
-    $nonE2e = @($FailedJobs | Where-Object { $_ -notmatch '^Playwright E2E$' })
+    # CI splits the suite into `Playwright E2E shard <k>/<n>` jobs; the `Playwright E2E` job fails when one does
+    $nonE2e = @($FailedJobs | Where-Object { $_ -notmatch '^Playwright E2E( shard \d+/\d+)?$' })
     if ($nonE2e.Count -gt 0) { return [pscustomobject]@{ Allowed = $false; Reason = "failed jobs other than Playwright E2E: $($nonE2e -join ', ')"; Specs = $specs } }
     if ($specs.Count -eq 0) { return [pscustomobject]@{ Allowed = $false; Reason = 'no failing spec found in the failed log'; Specs = $specs } }
     $other = @($specs | Where-Object { $Flaky -notcontains $_ })
@@ -573,11 +612,11 @@ $script:SessionDefaults = [ordered]@{
     memory  = [ordered]@{ model = 'claude-haiku-5-5'; maxTurns = 5; timeoutMinutes = 5; maxBudgetUsd = 0.10; maxPerDay = 2 }
     # Phase 2 (options.observerPm): the Observer runs only when a workflow file or a metric changed (read-only,
     # findings JSON out); the PM replaces the propose session (reads findings, opens proposals that cite them)
-    observe = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 30; timeoutMinutes = 15; maxBudgetUsd = 0.60; maxPerDay = 2 }
+    observe = [ordered]@{ model = 'claude-haiku-5-5'; maxTurns = 30; timeoutMinutes = 15; maxBudgetUsd = 0.60; maxPerDay = 2 }
     pm      = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 80; timeoutMinutes = 45; minMinutes = 15; maxBudgetUsd = 0.75; maxPerDay = 4 }
     # Phase 3 (options.qaUx, product-qa.ps1): QA of each deployed build against its acceptance criteria on the live site,
     # and a UX review of UI changes (plus a weekly sample); both read-only, JSON out, validated by the runner
-    qa      = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 25; timeoutMinutes = 15; minMinutes = 8; maxBudgetUsd = 0.50; maxPerDay = 8 }
+    qa      = [ordered]@{ model = 'claude-haiku-5-5'; previewModel = 'claude-sonnet-5-5'; maxTurns = 25; timeoutMinutes = 15; minMinutes = 8; maxBudgetUsd = 0.50; maxPerDay = 8 }
     ux      = [ordered]@{ model = 'claude-sonnet-5-5'; maxTurns = 25; timeoutMinutes = 15; minMinutes = 8; maxBudgetUsd = 0.50; maxPerDay = 3 }
 }
 
@@ -653,6 +692,28 @@ function Get-DesignSkillsSetup {
         IMPECCABLE_HOOK_DISABLED = '1'; PYTHONDONTWRITEBYTECODE = '1'
     }
     return [pscustomobject]@{ Ok = $true; Reason = 'on'; Allow = $allow; Env = $vars; PathPrepend = $p.PythonDir }
+}
+
+# The ONE map of which LOOP.md sections each session kind gets (run-loop.ps1 New-SessionPrompt and the tests
+# both read it, so a test checks the prompt a session really receives). Section 0 (hard rules) is in every kind;
+# test-queue-rules.ps1 "safety rules reach every session" asserts that every numbered hard rule, and every
+# build-only block, reaches each kind that needs it. buildfix / buildmerge are prompt kinds of a build session
+# (the `<!-- only: -->` filter), not separate entries: they get the build sections.
+$script:PromptSections = [ordered]@{
+    build     = @(0, 2, 3, 6)      # 1 (labels) and 4 (gates summary) left out: section 3 has every command a build needs
+    propose   = @(0, 1, 2, 5, 6)
+    observe   = @(0, 2, 10)
+    pm        = @(0, 1, 2, 5, 6, 11)
+    qa        = @(0, 2, 12)
+    qapreview = @(0, 2, 14)
+    ux        = @(0, 2, 13)
+    review    = @(0, 1, 2, 5, 6, 7)
+    intake    = @(0, 1, 2, 5, 6, 8)
+}
+function Get-PromptSections {
+    param([string]$Kind)
+    if (-not $script:PromptSections.Contains($Kind)) { throw "no LOOP.md section list for session kind '$Kind'" }
+    return @($script:PromptSections[$Kind])
 }
 
 # LOOP.md sections for a session kind, plus section 9 (design skills) when they are on for that kind.
@@ -878,6 +939,9 @@ function Get-SessionModel {
     param([string]$Kind, [string[]]$Labels = @(), $Config, [string]$Override = '', [bool]$OpusRetry = $false, [bool]$ServerDeploy = $false)
     if ($Override) { return $Override }
     if ($Kind -eq 'build') { return (Get-BuildModelChoice -Labels $Labels -Config $Config -OpusRetry $OpusRetry -ServerDeploy $ServerDeploy).Model }
+    # the preview QA gates a merge, so it keeps its own model (qa.previewModel, Sonnet) while the post-deploy
+    # live QA, which never blocks or rolls back anything, runs on qa.model (Haiku since 2026-12-03)
+    if ($Kind -eq 'qapreview') { if ("$($Config['qa'].previewModel)") { return "$($Config['qa'].previewModel)" }; return "$($Config['qa'].model)" }
     return "$($Config[$Kind].model)"
 }
 

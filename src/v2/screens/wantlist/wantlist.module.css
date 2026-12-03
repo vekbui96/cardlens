@@ -99,6 +99,15 @@
   white-space: nowrap;
 }
 
+/* The empty goals panel's way on: a tap target tall. */
+.goalLink {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--v2-tap);
+  font-weight: var(--v2-fw-medium);
+}
+
 /* A fixed slot, so a price arriving never shifts the row. */
 .price {
   min-width: 5.5em;

@@ -1,0 +1,102 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { buildPrintingIndex } from "../../../models/printingIndex.ts";
+import { chaseSet, EMPTY_GOALS, writeGoals } from "../../../storage/goals.ts";
+import { WantListScreen } from "./WantListScreen.tsx";
+
+const library = {
+  ownedCountsBySet: { sv1: 1 } as Record<string, number>,
+  ownedNumbersBySet: { sv1: ["1"] } as Record<string, string[]>,
+};
+const sets = [
+  { id: "sv1", name: "Started Set" },
+  { id: "sv2", name: "Chased Set" },
+];
+const printings: Record<string, ReturnType<typeof buildPrintingIndex>> = {
+  sv1: buildPrintingIndex({ "1": [{ type: "normal", price: 1 }], "2": [{ type: "normal", price: 10 }] }),
+  sv2: buildPrintingIndex({ "1": [{ type: "normal", price: 30 }], "2": [{ type: "normal" }] }),
+  sv9: buildPrintingIndex({
+    "7": [
+      { type: "holo", price: 45 },
+      { type: "normal", price: 12.5 },
+    ],
+    "8": [{ type: "normal" }],
+  }),
+};
+
+vi.mock("../../../app/LibraryProvider.tsx", () => ({
+  useLibrary: () => ({ ...library, ownedFinishes: (id: string) => (id === "sv1-1" ? ["normal"] : []) }),
+}));
+const wantedCards: Record<string, { name: string; setName: string; collectorNumber: string }> = {
+  "sv9-7": { name: "Chase Card", setName: "Unowned Set", collectorNumber: "7" },
+  "sv9-8": { name: "Mystery Card", setName: "Unowned Set", collectorNumber: "8" },
+};
+vi.mock("../../../hooks/useCardDetails.ts", () => ({
+  useCardDetails: (id: string) => ({
+    data: wantedCards[id] ? { id, ...wantedCards[id] } : undefined,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+vi.mock("../../../hooks/useSets.ts", () => ({ useSets: () => ({ data: sets }) }));
+// Stable, as the real hook's data is: a new array each render would never settle.
+const noCards: never[] = [];
+vi.mock("../../../hooks/useSetView.ts", () => ({
+  useSetView: (setId: string) => ({
+    cards: noCards,
+    allCards: noCards,
+    printings: printings[setId],
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("../../../hooks/useSetPrintings.ts", () => ({
+  useSetPrintings: (setId: string) => ({
+    index: printings[setId] ?? null,
+    isLoading: false,
+    isFetching: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+}));
+
+describe("WantListScreen goals", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("lists a chased set with no owned cards, with progress, cost and share", () => {
+    writeGoals(chaseSet(EMPTY_GOALS, "sv2"));
+    render(<WantListScreen />);
+    const row = screen.getByRole("link", { name: /Chased Set/ });
+    expect(row).toHaveTextContent("0 of 2 cards");
+    expect(row).toHaveTextContent("To finish: 2 missing, about $30.00, 1 unpriced · 75% of the total");
+    expect(screen.getByTestId("want-headline")).toHaveTextContent(
+      "To finish: 3 cards missing across 2 sets, 2 priced, about $40.00, 1 unpriced",
+    );
+    expect(screen.queryByText(/Chase a set to keep it/)).toBeNull();
+  });
+
+  it("lists wanted cards from unowned sets with a price or Unpriced, leaving owned ones out", () => {
+    writeGoals({ ...EMPTY_GOALS, cards: ["sv9-7", "sv9-8", "sv1-1"] });
+    render(<WantListScreen />);
+    expect(screen.getByRole("heading", { name: "Wanted cards" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Chase Card.*\$12\.50/ }).getAttribute("href")).toBe(
+      "#/card/sv9-7",
+    );
+    expect(screen.getByRole("link", { name: /Mystery Card.*Unpriced/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /sv1-1/ })).toBeNull();
+    expect(screen.getByText("2 wanted")).toBeTruthy();
+  });
+
+  it("shows no wanted panel when nothing is wanted", () => {
+    render(<WantListScreen />);
+    expect(screen.queryByRole("heading", { name: "Wanted cards" })).toBeNull();
+  });
+
+  it("explains goals and links to Collection when nothing is chased", () => {
+    render(<WantListScreen />);
+    expect(screen.getByText(/Chase a set to keep it on your want list/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open Collection" }).getAttribute("href")).toBe("#/collection");
+    expect(screen.queryByRole("heading", { name: "Chased Set" })).toBeNull();
+  });
+});
