@@ -6,6 +6,7 @@ import { Chip, Money, Panel, Stack, UNPRICED } from "../../primitives/index.ts";
 import {
   amount,
   budgetLine,
+  hiddenPicks,
   parseBudget,
   pickedTotal,
   shoppingText,
@@ -20,10 +21,13 @@ import styles from "./wantlist.module.css";
  */
 export function ShoppingView({
   list,
+  all = list,
   notLoaded,
   ready,
 }: {
   list: ShoppingList;
+  /** The list before the Set and rarity filters: what ticks are counted against. */
+  all?: ShoppingList;
   /** Names of what could not be loaded, so the copied list says so. */
   notLoaded: readonly string[];
   ready: boolean;
@@ -36,7 +40,8 @@ export function ShoppingView({
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const budget = parseBudget(typed);
-  const chosen = pickedTotal(list, picked);
+  const chosen = pickedTotal(all, picked);
+  const hidden = hiddenPicks(list, all, picked);
   const count = list.priced.length + list.unpriced.length;
 
   const toggle = (cardId: string) =>
@@ -47,7 +52,7 @@ export function ShoppingView({
     });
 
   const copyList = async () => {
-    const out = shoppingText(list, picked, budget, notLoaded);
+    const out = shoppingText(list, picked, budget, notLoaded, all);
     setText(out);
     const ok = await copyLink(out);
     setCopy(ok ? "copied" : "failed");
@@ -74,6 +79,7 @@ export function ShoppingView({
         <p className={styles.headline} data-testid="shopping-total">
           Picked: {chosen.count} {chosen.count === 1 ? "card" : "cards"}, {amount(chosen.total)}
         </p>
+        {hidden > 0 ? <p className={styles.meta}>{hidden} picked hidden by filters</p> : null}
         <p className={styles.meta} data-testid="shopping-budget">
           {budget !== null
             ? budgetLine(budget, chosen.total)

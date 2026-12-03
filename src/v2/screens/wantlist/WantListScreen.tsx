@@ -45,6 +45,17 @@ interface SectionState {
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
+/** One set's missing cards as shopping entries. */
+const setEntries = ({ setName, want }: { setName: string; want: WantSet }): ShoppingEntry[] =>
+  want.cards.map((c) => ({
+    cardId: c.cardId ?? `${setName}-${c.collectorNumber}`,
+    name: c.name ?? `Card ${c.collectorNumber}`,
+    setName,
+    collectorNumber: c.collectorNumber,
+    finish: c.finish,
+    price: c.price,
+  }));
+
 /**
  * The Want list: every card missing from the sets you have started or are
  * chasing, grouped by set, with what finishing would cost.
@@ -159,21 +170,18 @@ export function WantListScreen() {
   }, []);
   // With no started set there are no filter controls, so a remembered filter must not hide singles.
   const singleFilters = started.length > 0 ? filters : DEFAULT_WANT_FILTERS;
+  const loadedSingles = wanted.flatMap((id) => singles[id] ?? []);
   const shoppingList = buildShopping([
-    ...copySections.flatMap(({ setName, want }) =>
-      want.cards.map((c) => ({
-        cardId: c.cardId ?? `${setName}-${c.collectorNumber}`,
-        name: c.name ?? `Card ${c.collectorNumber}`,
-        setName,
-        collectorNumber: c.collectorNumber,
-        finish: c.finish,
-        price: c.price,
-      })),
-    ),
-    ...filterSingles(
-      wanted.flatMap((id) => singles[id] ?? []),
-      singleFilters,
-    ),
+    ...copySections.flatMap(setEntries),
+    ...filterSingles(loadedSingles, singleFilters),
+  ]);
+  // Before the Set and rarity filters: a ticked card they hide still counts.
+  const allShopping = buildShopping([
+    ...started.flatMap((s) => {
+      const want = states[s.setId]?.want;
+      return want ? setEntries({ setName: s.setName, want }) : [];
+    }),
+    ...loadedSingles,
   ]);
   const singlesPending = wanted.filter((id) => !(id in singles)).length;
   // A card that would not load has no rarity to judge, but its id still says which set it is from.
@@ -300,6 +308,7 @@ export function WantListScreen() {
       {shopping ? (
         <ShoppingView
           list={shoppingList}
+          all={allShopping}
           notLoaded={notLoaded}
           ready={loading === 0 && singlesPending === 0}
         />
