@@ -124,6 +124,9 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { 
 . "$PSScriptRoot\product-intel.ps1"  # Phase 2: coordinator, Observer findings, PM opportunities (options.observerPm)
 . "$PSScriptRoot\product-qa.ps1"     # Phase 3: acceptance criteria, QA after deploys, UX review (options.qaUx)
 . "$PSScriptRoot\preview.ps1"        # PR previews on the tailnet + QA before the merge (options.previewQa; loads preview-rules.ps1)
+. "$PSScriptRoot\context-pack.ps1"   # the ops hub's context pack for a build (advisory; none = build as before)
+$script:ContextPacksDir = 'D:\hub\state\packs'
+$script:ContextPackOf = @{}   # build issue -> was a hub pack used (run data: compare turns and cost with and without)
 $ScriptsDir = (Resolve-Path $PSScriptRoot).Path
 $RunStart = Get-Date
 $RunId = $RunStart.ToString('yyyyMMdd-HHmmss')
@@ -2061,7 +2064,15 @@ try {
                 [void]$runNotes.Add("#${n}: refused by the pre-check, no session: $($pcx.Why)")
                 continue
             }
-            $pp = New-SessionPrompt -Kind 'build' -Issue $n -SessionModel $sm -Turns $bTurns -SessionDeadline $sessDeadline -Q $q -MainSha $sha -LiveHead $liveHead -ServerUsed $serverUsed -BuiltLine $builtLine -ExtraLines @($pcx.Lines)
+            # the ops hub's context pack (context-pack.ps1): one pointer line, advisory; none / stale / failed check = as before
+            $cpFound = $null; $cpUse = [pscustomobject]@{ Lines = @(); Copy = '' }
+            try {
+                $cpFound = Find-ContextPack -PacksDir $script:ContextPacksDir -Repo $script:Repo -Issue $n
+                $cpUse = Use-ContextPack -Found $cpFound -LogsDir (Join-Path $script:LoopHome 'logs') -RunId $RunId -Issue $n
+            } catch { $cpFound = [pscustomobject]@{ Used = $false; Why = "pack skipped: $($_.Exception.Message)"; JobId = ''; BuiltAt = $null }; $cpUse = [pscustomobject]@{ Lines = @(); Copy = '' } }
+            $script:ContextPackOf[[int]$n] = New-ContextPackRecord $cpFound $cpUse.Copy
+            Write-Log "Phase A: #$n context pack: $(if ($cpUse.Copy) { "used $($cpFound.Why) -> $($cpUse.Copy)" } else { "none ($($cpFound.Why))" })"
+            $pp = New-SessionPrompt -Kind 'build' -Issue $n -SessionModel $sm -Turns $bTurns -SessionDeadline $sessDeadline -Q $q -MainSha $sha -LiveHead $liveHead -ServerUsed $serverUsed -BuiltLine $builtLine -ExtraLines (@($pcx.Lines) + @($cpUse.Lines))
             if ($DryRun) {
                 Write-Log "DRY RUN plan: build session #$n model=$sm ($($bm.Why); labels: $($labels -join ',')) maxTurns=$bTurns timeout=${minutes}m maxBudgetUsd=$(Format-BudgetUsd $bUsd) ($($caps.Why)) daily=($($capD.Reason)) precheck=($($pcx.Why)) prompt=$pp ($((Get-Item -LiteralPath $pp).Length) bytes)"
                 $built += [pscustomobject]@{ Issue = $n; Outcome = 'deployed' }; $simMinutes += 75   # assume it deploys in ~75 min, to show the plan
@@ -2409,7 +2420,7 @@ try {
             # into the issue's comment (-QaLines)
             $posted = Publish-LoopRunData -Sessions @($ran | ForEach-Object { [pscustomobject]@{ Path = $_.Path; Kind = $_.Kind; Issue = $(if ($_.Kind -in @('intake', 'qa', 'ux')) { 0 } else { $_.Issue }); Model = $_.Model; About = $(if ($_.Kind -in @('qa', 'ux')) { $_.Issue } else { 0 }) } }) -Status $st `
                 -Repo $script:Repo -GhExe $script:GhExe -RunId $RunId -Mode $mode -Trigger $trigger -LoopHome $script:LoopHome -Waiting $waitLine -Approvals $approvalOf `
-                -WaitingOnSlice @(Get-SliceWaitRunData $finalQueue) -QaLines $script:QaLines -NoPost:$DryRun `
+                -WaitingOnSlice @(Get-SliceWaitRunData $finalQueue) -QaLines $script:QaLines -ContextPacks $script:ContextPackOf -NoPost:$DryRun `
                 -NeedsVe $(if ($script:NeedsVeSetThisRun) { "Run ``$RunId`` left a deploy uncertain ($($script:NeedsVeSetThisRun)). Every automatic run is skipped until Ve checks production and clears it: ``$NeedsVeClear``" } else { '' })
             Write-Log "run data: $posted comment(s) posted"
         } catch { Write-Log "run data / progress reporting skipped: $_" 'WARN' }
