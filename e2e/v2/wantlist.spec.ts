@@ -82,7 +82,20 @@ async function seedWantList(page: Page): Promise<void> {
   });
 }
 
-const HEADLINE = "To finish: 3 cards missing across 2 sets, 2 priced, about $358.42, 1 unpriced";
+/**
+ * Obsidian Flames' printings fail on our server and upstream, and one wanted
+ * card is not in the catalog. Call after `seedWantList`: later routes win.
+ */
+async function seedFailures(page: Page): Promise<void> {
+  await page.addInitScript(([key, goals]) => localStorage.setItem(key as string, JSON.stringify(goals)), [
+    GOALS_KEY,
+    { v: 1, sets: [], cards: ["swsh3-999"] },
+  ] as const);
+  await page.route("**/api/printings/sv3*", (route) => route.fulfill({ status: 500, body: "" }));
+  await page.route("https://api.tcgdex.net/**", (route) => route.abort());
+}
+
+const HEADLINE ="To finish: 3 cards missing across 2 sets, 2 priced, about $358.42, 1 unpriced";
 
 test.describe("want list", () => {
   test("opens from Home's progress panel", async ({ page }) => {
@@ -188,6 +201,27 @@ test.describe("want list @visual", () => {
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);
     await expect(page).toHaveScreenshot("wantlist-shopping.png", { fullPage: true });
+  });
+
+  test("a set list that cannot be loaded", async ({ page }) => {
+    await seedWantList(page);
+    await openV2(page, "/wantlist", { sim: "fail" });
+    await expect(page.getByText("Loading your sets…")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-sets-failed.png", { fullPage: true });
+  });
+
+  test("the shopping view with a set and a wanted card that did not load", async ({ page }) => {
+    await seedWantList(page);
+    await seedFailures(page);
+    await openV2(page, "/wantlist");
+    await expect(page.getByRole("main")).toContainText("1 set could not be loaded");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await expect(page.getByRole("checkbox").first()).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-shopping-failed.png", { fullPage: true });
   });
 
   test("a chased set with no owned cards", async ({ page }) => {
