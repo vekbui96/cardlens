@@ -118,7 +118,7 @@ test.describe("a link that does not answer", () => {
 
     // Byte-identical, on purpose: anything else says which ids were once real.
     expect(revoked).toBe(missing);
-    expect(revoked).toContain("This link doesn't work");
+    expect(revoked).toContain("This link is no longer shared");
   });
 
   test("a binder id on the set route does not render an empty set", async ({ page }) => {
@@ -126,7 +126,7 @@ test.describe("a link that does not answer", () => {
     // would read as a broken link rather than as the wrong door.
     await serveShare(page, TRADE);
     await openV2(page, "/live/abc123");
-    await expect(page.getByText("This link doesn't work")).toBeVisible();
+    await expect(page.getByText("This link is no longer shared")).toBeVisible();
   });
 });
 
@@ -162,10 +162,18 @@ test.describe("share @visual", () => {
     await expect(page).toHaveScreenshot("v1-trade-server-error.png", { timeout: 20000 });
   });
 
+  test("a trade link, server error", async ({ page }) => {
+    await serveShare(page, { error: "store_unavailable" }, 503);
+    await openV2(page, "/trade/abc123");
+    await expect(page.getByText("It may still be valid")).toBeVisible({ timeout: 20000 });
+    await stabiliseForSnapshot(page);
+    await expect(page.getByRole("main")).toHaveScreenshot("share-unreachable.png");
+  });
+
   test("a link that does not work", async ({ page }) => {
     await serveShare(page, { error: "not_found" }, 404);
     await openV2(page, "/live/revoked");
-    await expect(page.getByText("This link doesn't work")).toBeVisible();
+    await expect(page.getByText("This link is no longer shared")).toBeVisible();
     await stabiliseForSnapshot(page);
     await expect(page.getByRole("main")).toHaveScreenshot("share-gone.png");
   });
