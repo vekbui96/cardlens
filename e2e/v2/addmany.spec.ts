@@ -119,6 +119,29 @@ test.describe("add many cards @visual", () => {
     await expect(page.getByRole("main")).toHaveScreenshot("addmany-first-run.png", { timeout: 20000 });
   });
 
+  test("a CSV preview with a named foil row", async ({ page }) => {
+    await openV2(page, "/addmany");
+    await page.getByRole("button", { name: "CSV file" }).click();
+    const csv = [
+      "name,set,number,finish,price",
+      "Charizard ex,Obsidian Flames,125,Holofoil,",
+      "Charizard ex,Obsidian Flames,125,Poké Ball Reverse,",
+      "Charizard ex,Obsidian Flames,125,Weird Foil,",
+    ].join("\r\n");
+    await page
+      .getByLabel("Choose CSV file")
+      .setInputFiles({ name: "owned.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    await expect(page.getByTestId("addmany-matched")).toContainText("Charizard ex");
+    await expect(page.getByTestId("addmany-not-recognised")).toContainText("Weird Foil");
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await settle(page);
+    await expect(page.getByRole("main")).toHaveScreenshot("addmany-csv-foil.png", {
+      timeout: 20000,
+      mask: [page.getByRole("group", { name: "How to fill the preview" })],
+    });
+  });
+
   test("a preview with matched and not recognised lines", async ({ page }) => {
     await openV2(page, "/addmany");
     await page.getByLabel("Your card list").fill("sv3 125 x2\nsv3 223 holo\nzzz 1\nobf 999\nsv3");
