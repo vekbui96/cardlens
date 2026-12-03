@@ -37,15 +37,40 @@ export interface ParsedCardList {
   duplicates: string[];
 }
 
-/** Printing words a collector would type. Never an enum: the stored printing stays a string. */
-const FINISH_WORDS: Record<string, Finish> = {
-  normal: "normal",
-  reverse: "reverse",
-  holo: "holo",
-  "1st": "firstEdition",
-  "1stedition": "firstEdition",
-  firstedition: "firstEdition",
-};
+/** One word per printing type. */
+const TYPE_WORDS: [string, Finish][] = [
+  ["normal", "normal"],
+  ["reverse", "reverse"],
+  ["holo", "holo"],
+  ["1st", "firstEdition"],
+  ["shadowless", "shadowless"],
+  ["promo", "wPromo"],
+];
+
+/** The foils `finishLabel` has a name for. A foil word is `type:foil`, e.g. `reverse:pokeball`. */
+const FOILS = [
+  "pokeball",
+  "masterball",
+  "friendball",
+  "loveball",
+  "quickball",
+  "team-rocket",
+  "energy",
+  "cosmos",
+  "tinsel",
+];
+
+/** Every printing as the single word this parser reads. Never an enum: the stored printing stays a string. */
+export const PRINTING_WORDS: [string, Finish][] = TYPE_WORDS.flatMap(([word, type]) => [
+  [word, type] as [string, Finish],
+  ...FOILS.map((foil): [string, Finish] => [`${word}:${foil}`, `${type}:${foil}`]),
+]);
+
+const FINISH_WORDS = new Map<string, Finish>([
+  ...PRINTING_WORDS,
+  ["1stedition", "firstEdition"],
+  ["firstedition", "firstEdition"],
+]);
 
 const NUMBER = /^[A-Za-z]{0,3}\d{1,3}[A-Za-z]?$/;
 const QUANTITY = /^(?:x(\d{1,3})|(\d{1,3})x)$/i;
@@ -80,7 +105,7 @@ export function parseCardList(text: string): ParsedCardList {
         }
         continue;
       }
-      const f = FINISH_WORDS[word.toLowerCase()];
+      const f = FINISH_WORDS.get(word.toLowerCase());
       if (!f) return bad(`"${word}" is not a quantity (x2) or a printing (normal, reverse, holo, 1st).`);
       if (finish !== null) return bad("Only one printing per line.");
       finish = f;

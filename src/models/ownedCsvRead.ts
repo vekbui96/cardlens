@@ -7,6 +7,9 @@
  * "Not recognised" list points at the row in the spreadsheet.
  */
 
+import { PRINTING_WORDS } from "./cardListParse.ts";
+import { finishLabel } from "./finishes.ts";
+
 export interface CsvProblem {
   line: number;
   raw: string;
@@ -22,12 +25,9 @@ export interface OwnedCsvRead {
 }
 
 /** The finish labels `finishLabel` writes, as words the list parser accepts. */
-const LABEL_TO_WORD: Record<string, string> = {
-  normal: "normal",
-  "reverse holo": "reverse",
-  holofoil: "holo",
-  "1st edition": "1st",
-};
+const LABEL_TO_WORD = new Map(
+  PRINTING_WORDS.map(([word, finish]) => [finishLabel(finish).toLowerCase(), word]),
+);
 
 interface Record_ {
   line: number;
@@ -105,7 +105,7 @@ export function readOwnedCsv(
   for (const r of records.slice(1)) {
     const setName = (r.cells[iSet] ?? "").trim();
     const number = (r.cells[iNumber] ?? "").trim();
-    const finishLabel = (r.cells[iFinish] ?? "").trim();
+    const label = (r.cells[iFinish] ?? "").trim();
     const bad = (reason: string): void => {
       problems.push({ line: r.line, raw: r.raw, reason });
     };
@@ -119,10 +119,10 @@ export function readOwnedCsv(
       continue;
     }
     let word = "";
-    if (finishLabel) {
-      const w = LABEL_TO_WORD[finishLabel.toLowerCase()];
+    if (label) {
+      const w = LABEL_TO_WORD.get(label.toLowerCase());
       if (!w) {
-        bad(`The printing ${finishLabel} cannot be imported yet.`);
+        bad(`${label} is not a printing this import knows.`);
         continue;
       }
       word = ` ${w}`;
