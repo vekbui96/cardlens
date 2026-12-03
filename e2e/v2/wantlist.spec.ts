@@ -142,13 +142,14 @@ test.describe("want list", () => {
     const wanted = page.getByRole("button", { name: "✓ Wanted" });
     expect(await wanted.boundingBox()).toEqual(box);
 
-    await page.goto("#/wantlist");
+    // The full v2 URL: a bare "#/..." resolves against the base URL and drops `?v=2`.
+    await page.goto("/?v=2#/wantlist");
     const row = page.getByRole("main").locator('a[href="#/card/swsh3-20"]');
     await expect(row).toContainText("$12.50");
 
     await row.click();
     await page.getByRole("button", { name: "✓ Wanted" }).click();
-    await page.goto("#/wantlist");
+    await page.goto("/?v=2#/wantlist");
     await expect(page.getByTestId("want-headline")).toHaveText(HEADLINE);
     await expect(page.getByRole("heading", { name: "Wanted cards" })).toHaveCount(0);
   });
