@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { buildPrintingIndex } from "../../../models/printingIndex.ts";
 import { chaseSet, EMPTY_GOALS, writeGoals } from "../../../storage/goals.ts";
+import { resetShoppingMemory } from "./shoppingMemory.ts";
 import { WantListScreen } from "./WantListScreen.tsx";
 
 const library = {
@@ -71,6 +72,9 @@ vi.mock("../../../hooks/useSetPrintings.ts", () => ({
   }),
 }));
 
+// Shopping view is held for as long as the page is open; each test starts as a fresh page.
+beforeEach(resetShoppingMemory);
+
 describe("WantListScreen failed loads", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -105,6 +109,17 @@ describe("WantListScreen failed loads", () => {
 
 describe("WantListScreen goals", () => {
   beforeEach(() => localStorage.clear());
+
+  it("is still in Shopping view when the screen is left and opened again", () => {
+    writeGoals(chaseSet(EMPTY_GOALS, "sv2"));
+    const first = render(<WantListScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Shopping view" }));
+    first.unmount();
+
+    render(<WantListScreen />);
+    expect(screen.getByRole("button", { name: "Shopping view" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByLabelText("Shopping budget (USD)")).toBeTruthy();
+  });
 
   it("lists a chased set with no owned cards, with progress, cost and share", () => {
     writeGoals(chaseSet(EMPTY_GOALS, "sv2"));

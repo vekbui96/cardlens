@@ -9,6 +9,7 @@ import { ChasedSets } from "./ChasedSets.tsx";
 import { CopyWantList } from "./CopyWantList.tsx";
 import { ShoppingView } from "./ShoppingView.tsx";
 import { buildShopping, filterSingles, type ShoppingEntry } from "./shopping.ts";
+import { holdShoppingMemory, readShoppingMemory } from "./shoppingMemory.ts";
 import { SetSkeleton, WantSetSection, type SectionKind } from "./WantSetSection.tsx";
 import { WantedCards } from "./WantedCards.tsx";
 import {
@@ -162,7 +163,8 @@ export function WantListScreen() {
   const knownSets = Object.keys(ownedCountsBySet).filter((id) => (ownedCountsBySet[id] ?? 0) > 0).length;
 
   // The shopping view: what is on screen plus the single wanted cards, priced as their rows price them.
-  const [shopping, setShopping] = useState(false);
+  const [shopping, setShopping] = useState(() => readShoppingMemory().on);
+  useEffect(() => holdShoppingMemory({ on: shopping }), [shopping]);
   const [singles, setSingles] = useState<Record<string, ShoppingEntry | null>>({});
   const onResolved = useCallback((cardId: string, entry: ShoppingEntry | null) => {
     setSingles((prev) =>
@@ -274,7 +276,8 @@ export function WantListScreen() {
         </ErrorNotice>
       ) : null}
 
-      {started.length > 0 || wanted.length > 0 ? (
+      {/* While it is on the chip stays, even before the sets arrive: no jump, and always a way out. */}
+      {started.length > 0 || wanted.length > 0 || shopping ? (
         <div className={styles.chips}>
           <Chip
             tone={shopping ? "accent" : "default"}
