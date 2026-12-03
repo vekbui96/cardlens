@@ -24,6 +24,8 @@ export interface WantSet {
   unpriced: number;
   /** Sum of the priced ones only, rounded to cents. */
   total: number;
+  /** Distinct card numbers in the set's printing index, owned or not. */
+  size?: number;
 }
 
 export interface WantTotals {
@@ -82,6 +84,7 @@ export function wantForSet(ownedNumbers: readonly string[], index: SetPrintingIn
     priced: cost.priced,
     unpriced: cost.missing - cost.priced,
     total: cost.total,
+    size: new Set(Object.keys(index.byNumber).map(unpadded)).size,
   };
 }
 

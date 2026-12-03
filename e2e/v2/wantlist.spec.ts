@@ -47,10 +47,10 @@ const PRINTINGS: Record<string, Record<string, Array<[string, number | null]>>> 
 const GOALS_KEY = "cardlens:v1:goals:v1";
 
 async function seedChased(page: Page): Promise<void> {
-  await page.addInitScript(
-    ([key, goals]) => localStorage.setItem(key as string, JSON.stringify(goals)),
-    [GOALS_KEY, { v: 1, sets: [{ setId: "swsh1", scope: "base" }], cards: [] }] as const,
-  );
+  await page.addInitScript(([key, goals]) => localStorage.setItem(key as string, JSON.stringify(goals)), [
+    GOALS_KEY,
+    { v: 1, sets: [{ setId: "swsh1", scope: "base" }], cards: [] },
+  ] as const);
 }
 
 async function seedWantList(page: Page): Promise<void> {
@@ -151,7 +151,10 @@ test.describe("want list @visual", () => {
     await seedWantList(page);
     await seedChased(page);
     await openV2(page, "/wantlist");
-    await expect(page.getByTestId("want-headline")).toHaveText(HEADLINE);
+    await expect(page.getByTestId("want-headline")).toHaveText(
+      "To finish: 5 cards missing across 3 sets, 3 priced, about $378.42, 2 unpriced",
+    );
+    await expect(page.getByRole("link", { name: /Champion's Path/ })).toContainText("0 of 2 cards");
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);
     await expect(page).toHaveScreenshot("wantlist-chased.png", { fullPage: true });
