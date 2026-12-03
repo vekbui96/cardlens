@@ -66,6 +66,36 @@ export function pickedTotal(
   return { count: chosen.length, total: sum(chosen) };
 }
 
+/**
+ * The header's count of single wanted cards, e.g. "plus 3 wanted cards · $42.10 · 1 unpriced".
+ * `pending` and `failed` cards are not in `list`, so the sum then says it is partial.
+ * Null when no card counts.
+ */
+export function wantedLine(
+  list: ShoppingList,
+  pending: number,
+  failed: number,
+  lead: "" | "plus " = "",
+): string | null {
+  const count = list.priced.length + list.unpriced.length;
+  if (count === 0 && pending === 0 && failed === 0) return null;
+  const more = count > 0 ? "more " : "";
+  const waiting = [
+    pending > 0 ? `${pending} ${more}still loading` : null,
+    failed > 0 ? `${failed} ${more}could not be loaded` : null,
+  ].filter(Boolean);
+  if (count === 0) return `${lead}wanted cards: ${waiting.join(" · ")}`;
+  const partial = waiting.length > 0 ? " so far" : "";
+  return [
+    `${lead}${plural(count, "wanted card", "wanted cards")}`,
+    list.priced.length > 0 ? `${amount(list.total)}${partial}` : null,
+    list.unpriced.length > 0 ? `${list.unpriced.length} unpriced` : null,
+    ...waiting,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 /** How many ticked cards the filters leave off `shown`; `all` is the list before filtering. */
 export function hiddenPicks(shown: ShoppingList, all: ShoppingList, picked: ReadonlySet<string>): number {
   const listed = new Set(shown.priced.map((e) => e.cardId));

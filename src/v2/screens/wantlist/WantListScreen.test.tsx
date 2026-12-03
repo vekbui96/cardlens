@@ -158,6 +158,22 @@ describe("WantListScreen goals", () => {
     expect(screen.getByRole("button", { name: "Copy shopping list" })).toBeTruthy();
   });
 
+  it("adds the single wanted cards under the set headline, a card also missing from a set counted once", () => {
+    writeGoals({ ...chaseSet(EMPTY_GOALS, "sv2"), cards: ["sv9-7", "sv9-8", "sv2-1"] });
+    render(<WantListScreen />);
+    expect(screen.getByTestId("want-singles")).toHaveTextContent("plus 2 wanted cards · $12.50 · 1 unpriced");
+  });
+
+  it("counts the wanted cards in the header when no set is listed", () => {
+    const owned = library.ownedCountsBySet;
+    library.ownedCountsBySet = {};
+    writeGoals({ ...EMPTY_GOALS, cards: ["sv9-7", "sv9-8"] });
+    render(<WantListScreen />);
+    library.ownedCountsBySet = owned;
+    expect(screen.getByTestId("want-singles")).toHaveTextContent("2 wanted cards · $12.50 · 1 unpriced");
+    expect(screen.queryByText(/Nothing collected yet/)).toBeNull();
+  });
+
   it("shows no wanted panel when nothing is wanted", () => {
     render(<WantListScreen />);
     expect(screen.queryByRole("heading", { name: "Wanted cards" })).toBeNull();
