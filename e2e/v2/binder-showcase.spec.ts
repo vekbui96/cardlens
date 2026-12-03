@@ -92,16 +92,16 @@ test.describe("a visitor on a binder link", () => {
     await expect(page.getByRole("list", { name: "Cards in this binder" })).toHaveCount(0);
   });
 
-  test("an unknown link and a revoked one read the same: the link does not work", async ({ page }) => {
+  test("an unknown link and a revoked one read the same: no longer shared", async ({ page }) => {
     await serveShare(page, { error: "not_found" }, 404);
     await openV2(page, "/trade/revoked-scratch");
-    await expect(page.getByText("This link doesn't work")).toBeVisible();
+    await expect(page.getByText("This trade link is no longer shared")).toBeVisible();
     const revoked = await page.getByRole("main").textContent();
 
     await page.unrouteAll();
     await serveShare(page, { error: "not_found" }, 404);
     await openV2(page, "/trade/never-existed-scratch");
-    await expect(page.getByText("This link doesn't work")).toBeVisible();
+    await expect(page.getByText("This trade link is no longer shared")).toBeVisible();
     const unknown = await page.getByRole("main").textContent();
 
     expect(revoked).toBe(unknown);

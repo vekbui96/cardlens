@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShare } from "./useShare.ts";
-import { ShareGone, ShareHeader, ShareLoading, ShareOffline, isOffline } from "./ShareFrame.tsx";
+import { ShareFailure, ShareHeader, ShareLoading } from "./ShareFrame.tsx";
 // The file, not the barrel: the barrel carries BinderScreen, which renders this
 // page's view in its Share preview, and the barrel would make that a cycle.
 import { BinderSpread } from "../binder/BinderSpread.tsx";
@@ -79,8 +79,16 @@ export function TradeShareScreen({ shareId }: { shareId: string }) {
   const binder = share?.binder ?? null;
 
   if (query.isLoading) return <ShareLoading what="this binder" />;
-  if (query.isError && isOffline()) return <ShareOffline onRetry={() => void query.refetch()} />;
-  if (query.isError || !binder) return <ShareGone onRetry={() => void query.refetch()} />;
+  if (query.isError || !binder) {
+    return (
+      <ShareFailure
+        error={query.error}
+        answered={query.data !== undefined}
+        goneTitle="This trade link is no longer shared"
+        onRetry={() => void query.refetch()}
+      />
+    );
+  }
 
   return <BinderShowcaseView binder={binder} updatedAt={share?.at} />;
 }

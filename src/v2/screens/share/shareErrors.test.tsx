@@ -10,7 +10,7 @@ describe("share pages use the shared ErrorNotice", () => {
     render(<ShareGone onRetry={onRetry} />);
 
     const alert = screen.getByRole("alert");
-    expect(within(alert).getByRole("heading", { name: "This link doesn't work" })).toBeInTheDocument();
+    expect(within(alert).getByRole("heading", { name: "This link is no longer shared" })).toBeInTheDocument();
     expect(alert).toHaveTextContent(/nothing here to show you/i);
     // And what to do next, since the visitor cannot fix a dead link themselves.
     expect(alert).toHaveTextContent("Ask whoever sent it for a new link.");

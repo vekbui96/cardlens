@@ -67,6 +67,9 @@ function parseShare(value: unknown): LiveShare | null {
   };
 }
 
+/** The server's 404: revoked, or never existed. */
+const isNotFound = (err: unknown) => err instanceof Error && err.message.includes("Not found");
+
 export function LiveShowcaseScreen({ shareId }: { shareId: string }) {
   const { openSets } = useNavigation();
   const base = companionBase();
@@ -77,7 +80,7 @@ export function LiveShowcaseScreen({ shareId }: { shareId: string }) {
     refetchOnWindowFocus: true,
     // A revoked or mistyped link is a permanent answer, not a blip worth
     // retrying three times while the visitor waits.
-    retry: (count, err) => !(err instanceof Error && err.message.includes("Not found")) && count < 1,
+    retry: (count, err) => !isNotFound(err) && count < 1,
     queryFn: async ({ signal }) => {
       const raw = await fetchJson(`${base}/share/${encodeURIComponent(shareId)}`, { signal });
       const parsed = parseShare(raw);
@@ -106,9 +109,15 @@ export function LiveShowcaseScreen({ shareId }: { shareId: string }) {
         canGoBack
       >
         {/* Revoked and never-existed read the same on purpose — the server does
-            not distinguish them, so neither can this. */}
+            not distinguish them, so neither can this. Anything else (a 503,
+            offline, a timeout) says nothing about the link, so it must not read
+            as revoked: a visitor would throw away one that works. */}
         <ErrorState
-          message="This link is no longer shared"
+          message={
+            isNotFound(query.error)
+              ? "This link is no longer shared"
+              : "Could not load this link. It may still be valid, try again."
+          }
           onRetry={() => void query.refetch()}
           retryFocused={false}
         />

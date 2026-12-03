@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ErrorNotice } from "../../primitives/index.ts";
 import { formatUpdated } from "../../../utils/format.ts";
+import { SHARE_GONE } from "./useShare.ts";
 import styles from "./share.module.css";
 
 /**
@@ -27,15 +28,21 @@ export function ShareLoading({ what }: { what: string }) {
 }
 
 /**
- * The one failure page.
+ * The dead-link page.
  *
  * It says nothing about WHY, on purpose. The server does not distinguish a
  * revoked id from one that never existed, and a page that did would tell a
  * stranger which ids were once real.
  */
-export function ShareGone({ onRetry }: { onRetry: () => void }) {
+export function ShareGone({
+  title = "This link is no longer shared",
+  onRetry,
+}: {
+  title?: string;
+  onRetry: () => void;
+}) {
   return (
-    <ErrorNotice title="This link doesn't work" onRetry={onRetry}>
+    <ErrorNotice title={title} onRetry={onRetry}>
       It may have been turned off by whoever sent it, or it may never have been a link at all. Either way
       there is nothing here to show you. Ask whoever sent it for a new link.
     </ErrorNotice>
@@ -59,6 +66,45 @@ export function ShareOffline({ onRetry }: { onRetry: () => void }) {
       This page needs a connection to load the cards. Nothing is wrong with the link: reconnect and try again.
     </ErrorNotice>
   );
+}
+
+/**
+ * The server did not give an answer about the link: a 503, a timeout, a dropped
+ * request. It must not read as revoked, or a visitor throws away a link that
+ * still works.
+ */
+export function ShareUnreachable({ onRetry }: { onRetry: () => void }) {
+  return (
+    <ErrorNotice title="Something went wrong" onRetry={onRetry}>
+      Could not load this link. It may still be valid, try again.
+    </ErrorNotice>
+  );
+}
+
+/**
+ * Which failure page a share that did not load gets.
+ *
+ * "Gone" needs an actual answer: the server's not found, or a payload that
+ * arrived and is not this page's kind. No error and no payload is a load the
+ * browser paused for lack of a connection, which says nothing about the link.
+ */
+export function ShareFailure({
+  error,
+  answered,
+  goneTitle,
+  onRetry,
+}: {
+  error: Error | null;
+  /** A payload arrived, whatever its kind. */
+  answered: boolean;
+  goneTitle: string;
+  onRetry: () => void;
+}) {
+  if (error && isOffline()) return <ShareOffline onRetry={onRetry} />;
+  if (error ? error.message === SHARE_GONE : answered)
+    return <ShareGone title={goneTitle} onRetry={onRetry} />;
+  if (isOffline()) return <ShareOffline onRetry={onRetry} />;
+  return <ShareUnreachable onRetry={onRetry} />;
 }
 
 interface ShareHeaderProps {

@@ -235,7 +235,7 @@ describe("TradeShareScreen, the binder showcase", () => {
     render(<TradeShareScreen shareId="abc" />, { wrapper: harness() });
 
     expect(await screen.findByRole("heading", { name: "You're offline" }, { timeout: 4000 })).toBeTruthy();
-    expect(screen.queryByText("This link doesn't work")).toBeNull();
+    expect(screen.queryByText("This trade link is no longer shared")).toBeNull();
     vi.restoreAllMocks();
   });
 });

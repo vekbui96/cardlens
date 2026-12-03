@@ -1,5 +1,5 @@
 import { useShare } from "./useShare.ts";
-import { ShareGone, ShareLoading } from "./ShareFrame.tsx";
+import { ShareFailure, ShareLoading } from "./ShareFrame.tsx";
 import { SetShowcase } from "./SetShowcase.tsx";
 
 /**
@@ -19,7 +19,14 @@ export function LiveShowcaseScreen({ shareId }: { shareId: string }) {
 
   if (query.isLoading) return <ShareLoading what="this set" />;
   if (query.isError || query.data?.kind !== "set") {
-    return <ShareGone onRetry={() => void query.refetch()} />;
+    return (
+      <ShareFailure
+        error={query.error}
+        answered={query.data !== undefined}
+        goneTitle="This link is no longer shared"
+        onRetry={() => void query.refetch()}
+      />
+    );
   }
 
   const share = query.data;
