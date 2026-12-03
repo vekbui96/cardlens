@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { buildPrintingIndex } from "../../../models/printingIndex.ts";
 import { chaseSet, EMPTY_GOALS, writeGoals } from "../../../storage/goals.ts";
@@ -32,14 +32,23 @@ const wantedCards: Record<string, { name: string; setName: string; collectorNumb
   "sv9-8": { name: "Mystery Card", setName: "Unowned Set", collectorNumber: "8" },
   "sv2-1": { name: "Twice Listed", setName: "Chased Set", collectorNumber: "1" },
 };
+/** What is failing in a test; every retry is counted. */
+const failing = { sets: false, set: "", card: "" };
+const retried = { sets: vi.fn(), set: vi.fn(), card: vi.fn() };
 vi.mock("../../../hooks/useCardDetails.ts", () => ({
   useCardDetails: (id: string) => ({
-    data: wantedCards[id] ? { id, ...wantedCards[id] } : undefined,
+    data: wantedCards[id] && failing.card !== id ? { id, ...wantedCards[id] } : undefined,
     isLoading: false,
-    isError: false,
+    isError: failing.card === id,
+    refetch: retried.card,
   }),
 }));
-vi.mock("../../../hooks/useSets.ts", () => ({ useSets: () => ({ data: sets }) }));
+vi.mock("../../../hooks/useSets.ts", () => ({
+  useSets: () =>
+    failing.sets
+      ? { data: undefined, isError: true, isFetching: false, errorUpdateCount: 1, refetch: retried.sets }
+      : { data: sets },
+}));
 // Stable, as the real hook's data is: a new array each render would never settle.
 const noCards: never[] = [];
 vi.mock("../../../hooks/useSetView.ts", () => ({
@@ -48,8 +57,8 @@ vi.mock("../../../hooks/useSetView.ts", () => ({
     allCards: noCards,
     printings: printings[setId],
     isLoading: false,
-    isError: false,
-    refetch: vi.fn(),
+    isError: failing.set === setId,
+    refetch: failing.set === setId ? retried.set : vi.fn(),
   }),
 }));
 vi.mock("../../../hooks/useSetPrintings.ts", () => ({
@@ -61,6 +70,38 @@ vi.mock("../../../hooks/useSetPrintings.ts", () => ({
     refetch: vi.fn(),
   }),
 }));
+
+describe("WantListScreen failed loads", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    Object.assign(failing, { sets: false, set: "", card: "" });
+    vi.clearAllMocks();
+  });
+  afterAll(() => Object.assign(failing, { sets: false, set: "", card: "" }));
+
+  it("offers a retry when the set list cannot be loaded", () => {
+    failing.sets = true;
+    render(<WantListScreen />);
+    expect(screen.getByRole("heading", { name: "Your sets could not be loaded" })).toBeTruthy();
+    expect(screen.queryByText("Loading your sets…")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retried.sets).toHaveBeenCalledTimes(1);
+  });
+
+  it("names what did not load in Shopping view and retries it there", () => {
+    writeGoals({ ...chaseSet(EMPTY_GOALS, "sv2"), cards: ["sv9-7"] });
+    Object.assign(failing, { set: "sv2", card: "sv9-7" });
+    render(<WantListScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Shopping view" }));
+    const notice = screen.getByText(/so missing from this list/);
+    expect(notice).toHaveTextContent("Chased Set, wanted card sv9-7");
+    // The hidden sections keep their own notices; the shopping one is the only one on screen.
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retried.set).toHaveBeenCalledTimes(1);
+    expect(retried.card).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Shopping budget (USD)")).toBeTruthy();
+  });
+});
 
 describe("WantListScreen goals", () => {
   beforeEach(() => localStorage.clear());

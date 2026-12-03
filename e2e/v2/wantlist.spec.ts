@@ -82,6 +82,19 @@ async function seedWantList(page: Page): Promise<void> {
   });
 }
 
+/**
+ * Obsidian Flames' printings fail on our server and upstream, and one wanted
+ * card is not in the catalog. Call after `seedWantList`: later routes win.
+ */
+async function seedFailures(page: Page): Promise<void> {
+  await page.addInitScript(([key, goals]) => localStorage.setItem(key as string, JSON.stringify(goals)), [
+    GOALS_KEY,
+    { v: 1, sets: [], cards: ["swsh3-999"] },
+  ] as const);
+  await page.route("**/api/printings/sv3*", (route) => route.fulfill({ status: 500, body: "" }));
+  await page.route("https://api.tcgdex.net/**", (route) => route.abort());
+}
+
 const HEADLINE = "To finish: 3 cards missing across 2 sets, 2 priced, about $358.42, 1 unpriced";
 
 test.describe("want list", () => {
@@ -152,6 +165,22 @@ test.describe("want list", () => {
     await page.goto("/?v=2#/wantlist");
     await expect(page.getByTestId("want-headline")).toHaveText(HEADLINE);
     await expect(page.getByRole("heading", { name: "Wanted cards" })).toHaveCount(0);
+  });
+
+  test("a set that did not load is named in Shopping view and Try again brings it back", async ({ page }) => {
+    await seedWantList(page);
+    await seedFailures(page);
+    await openV2(page, "/wantlist");
+    await expect(page.getByRole("main")).toContainText("1 set could not be loaded");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    const retry = page.getByRole("button", { name: "Try again" });
+    expect((await retry.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+
+    await page.unroute("**/api/printings/sv3*");
+    await retry.click();
+    await expect(page.getByRole("checkbox", { name: /Charizard ex/ })).toBeVisible();
+    await expect(page.getByText(/so missing from this list: wanted card swsh3-999\./)).toBeVisible();
+    await expect(page.getByLabel("Shopping budget (USD)")).toBeVisible();
   });
 
   test("the shopping view's Set filter applies to single wanted cards too", async ({ page }) => {
@@ -243,6 +272,32 @@ test.describe("want list @visual", () => {
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);
     await expect(page).toHaveScreenshot("wantlist-shopping.png", { fullPage: true });
+  });
+
+  test("a set list that cannot be loaded", async ({ page }) => {
+    await seedWantList(page);
+    await openV2(page, "/wantlist", { sim: "fail" });
+    await expect(page.getByRole("heading", { name: "Your sets could not be loaded" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-sets-failed.png", { fullPage: true });
+  });
+
+  test("the shopping view with a set and a wanted card that did not load", async ({ page }) => {
+    await seedWantList(page);
+    await seedFailures(page);
+    await openV2(page, "/wantlist");
+    await expect(page.getByRole("main")).toContainText("1 set could not be loaded");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await expect(page.getByRole("checkbox").first()).toBeVisible();
+    await expect(page.getByRole("main")).toContainText(
+      "Not loaded, so missing from this list: Obsidian Flames, wanted card swsh3-999.",
+    );
+    await expect(page.getByRole("button", { name: "Try again" })).toBeEnabled();
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-shopping-failed.png", { fullPage: true });
   });
 
   test("the shopping view filtered to one set", async ({ page }) => {

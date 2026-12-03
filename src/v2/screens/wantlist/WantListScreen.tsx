@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLibrary } from "../../../app/LibraryProvider.tsx";
 import { useSets } from "../../../hooks/useSets.ts";
 import { printingsCache } from "../../../storage/caches.ts";
 import { isChasing, readGoals } from "../../../storage/goals.ts";
 import { setIdFromCardId } from "../../../utils/cardId.ts";
-import { Chip, Panel, Stack } from "../../primitives/index.ts";
+import { Chip, ErrorNotice, Panel, Stack, failedOrRetrying } from "../../primitives/index.ts";
 import { ChasedSets } from "./ChasedSets.tsx";
 import { CopyWantList } from "./CopyWantList.tsx";
 import { ShoppingView } from "./ShoppingView.tsx";
@@ -69,7 +69,10 @@ const setEntries = ({ setName, want }: { setName: string; want: WantSet }): Shop
  */
 export function WantListScreen() {
   const { ownedCountsBySet, ownedNumbersBySet, ownedFinishes } = useLibrary();
-  const { data: sets } = useSets();
+  const setsQuery = useSets();
+  const sets = setsQuery.data;
+  // Nothing cached and the request failed (or is being retried): never "Loading" forever.
+  const setsFailed = sets === undefined && failedOrRetrying(setsQuery);
 
   // Device-local goals, read once per visit: they are changed on the Set and card screens.
   const [goals] = useState(readGoals);
@@ -185,20 +188,51 @@ export function WantListScreen() {
   ]);
   const singlesPending = wanted.filter((id) => !(id in singles)).length;
   // A card that would not load has no rarity to judge, but its id still says which set it is from.
-  const singlesFailed = wanted.filter(
+  const missingCards = wanted.filter(
     (id) =>
       singles[id] === null && (singleFilters.setId === null || setIdFromCardId(id) === singleFilters.setId),
-  ).length;
+  );
   const notLoaded = [
     ...(failed > 0 ? [plural(failed, "set", "sets")] : []),
-    ...(singlesFailed > 0 ? [plural(singlesFailed, "wanted card", "wanted cards")] : []),
+    ...(missingCards.length > 0 ? [plural(missingCards.length, "wanted card", "wanted cards")] : []),
   ];
+
+  // The retries of whatever failed, registered by the (possibly hidden) sections and rows.
+  const retries = useRef(new Map<string, () => void>());
+  const onRetryReady = useCallback((key: string, retry: () => void) => {
+    retries.current.set(key, retry);
+  }, []);
+  const [pendingCards, setPendingCards] = useState<Record<string, boolean>>({});
+  const onPending = useCallback((cardId: string, pending: boolean) => {
+    setPendingCards((prev) => (prev[cardId] === pending ? prev : { ...prev, [cardId]: pending }));
+  }, []);
+  const [retriedSets, setRetriedSets] = useState<ReadonlySet<string>>(() => new Set());
+
+  // What the shopping list is short of. A retried set stays named while it loads
+  // again, so the notice (and the focused button) does not vanish mid-press.
+  const missingSets = started.filter(
+    (s) =>
+      (filters.setId === null || filters.setId === s.setId) &&
+      (states[s.setId]?.kind === "error" ||
+        (retriedSets.has(s.setId) && states[s.setId]?.kind === "loading")),
+  );
+  const missingNames = [
+    ...missingSets.map((s) => s.setName),
+    ...missingCards.map((id) => `wanted card ${id}`),
+  ];
+  const retrying =
+    missingSets.some((s) => states[s.setId]?.kind === "loading") ||
+    missingCards.some((id) => pendingCards[id]);
+  const retryMissing = () => {
+    setRetriedSets(new Set(missingSets.map((s) => s.setId)));
+    for (const key of [...missingSets.map((s) => s.setId), ...missingCards]) retries.current.get(key)?.();
+  };
 
   return (
     <Stack gap={5}>
       <header>
         <h1 className={styles.title}>Want list</h1>
-        {loading === null ? (
+        {setsFailed ? null : loading === null ? (
           <p className={styles.meta}>Loading your sets…</p>
         ) : started.length === 0 ? (
           <p className={styles.meta}>
@@ -228,6 +262,17 @@ export function WantListScreen() {
           </Stack>
         )}
       </header>
+
+      {setsFailed ? (
+        <ErrorNotice
+          title="Your sets could not be loaded"
+          stillWorks="Your collection is not affected."
+          busy={setsQuery.isFetching}
+          onRetry={() => void setsQuery.refetch()}
+        >
+          The set list did not load, so what is missing from your sets cannot be shown.
+        </ErrorNotice>
+      ) : null}
 
       {started.length > 0 || wanted.length > 0 ? (
         <div className={styles.chips}>
@@ -305,6 +350,16 @@ export function WantListScreen() {
         </Stack>
       ) : null}
 
+      {shopping && missingNames.length > 0 ? (
+        <ErrorNotice
+          stillWorks="Everything else is listed, and the total counts only what is listed."
+          busy={retrying}
+          onRetry={retryMissing}
+        >
+          Not loaded, so missing from this list: {missingNames.join(", ")}.
+        </ErrorNotice>
+      ) : null}
+
       {shopping ? (
         <ShoppingView
           list={shoppingList}
@@ -317,7 +372,7 @@ export function WantListScreen() {
       {/* Hidden, not unmounted, while shopping: these are what load the cards and prices. */}
       <div hidden={shopping}>
         <Stack gap={5}>
-          {sets === undefined ? (
+          {setsFailed ? null : sets === undefined ? (
             <SetSkeleton setName="Sets" />
           ) : (
             <ChasedSets
@@ -334,7 +389,12 @@ export function WantListScreen() {
             />
           )}
 
-          <WantedCards cardIds={wanted} onResolved={onResolved} />
+          <WantedCards
+            cardIds={wanted}
+            onResolved={onResolved}
+            onRetryReady={onRetryReady}
+            onPending={onPending}
+          />
 
           {started.map((set) =>
             allowed.has(set.setId) ? (
@@ -345,6 +405,7 @@ export function WantListScreen() {
                 ownedNumbers={set.ownedNumbers}
                 filters={filters}
                 onState={onState}
+                onRetryReady={onRetryReady}
               />
             ) : filters.setId === null || filters.setId === set.setId ? (
               <SetSkeleton key={set.setId} setName={set.setName} />
