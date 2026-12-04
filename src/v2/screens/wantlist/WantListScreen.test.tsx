@@ -108,6 +108,34 @@ describe("WantListScreen failed loads", () => {
     expect(retried.card).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("Shopping budget (USD)")).toBeTruthy();
   });
+
+  it("says a tick is not in the total when its set did not load on return", () => {
+    writeGoals(chaseSet(EMPTY_GOALS, "sv2"));
+    const first = render(<WantListScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Shopping view" }));
+    fireEvent.change(screen.getByLabelText("Shopping budget (USD)"), { target: { value: "100" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /\$30\.00/ }));
+    expect(screen.queryByText(/not loaded, not in the total/)).toBeNull();
+    first.unmount();
+
+    failing.set = "sv2";
+    render(<WantListScreen />);
+    expect(screen.getByText("1 pick not loaded, not in the total")).toBeTruthy();
+    expect(screen.getByTestId("shopping-budget")).toHaveTextContent("at most $100.00 left of $100.00");
+  });
+
+  it("keeps Copy shopping list when the set list fails, and says the sets are missing", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    writeGoals({ ...EMPTY_GOALS, cards: ["sv9-7"] });
+    failing.sets = true;
+    render(<WantListScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Shopping view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy shopping list" }));
+    await screen.findByRole("button", { name: "Shopping list copied" });
+    expect(writeText.mock.calls[0]?.[0]).toMatch(/Not included: your sets could not be loaded$/);
+    expect(screen.queryByRole("heading", { name: "Nothing to shop for" })).toBeNull();
+  });
 });
 
 describe("WantListScreen goals", () => {
