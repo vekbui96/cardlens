@@ -359,10 +359,13 @@ function Format-SpecProgress {
 #  5. the slice body was never edited after it was opened (the loop never edits bodies, so any edit is someone
 #     else's; the owner can still approve an edited slice with `approved`)
 # A hold comment: a comment by the owner WITHOUT the loop marker whose text starts with `/hold` or `hold`
-# (case-insensitive). To build a held slice anyway, the owner adds `approved` to it by hand.
+# (case-insensitive). The label `loop:hold` is its alias (Ve 2026-12-04, ops consolidation decision 5: `/hold` is
+# the one veto word; the label, which the ops hub's inbox Hold adds, keeps working): same scope, while it is on.
+# To build a held slice anyway, the owner adds `approved` to it by hand.
 # ==================================================================================================
 $script:ManualRx = '(?im)^\s*\**\s*(manual\s*/\s*needs\s+ve|manual step required)'
 $script:HoldRx = '^(?i)\s*/?hold\b'
+$script:HoldLabel = 'loop:hold'
 $script:ViaSpecMarker = '<!-- innovation-loop:via-spec -->'
 
 function Get-IssueAuthor {
@@ -459,6 +462,7 @@ function Get-ViaSpecDecision {
             $specT = [datetime]$specAt
             $h = Find-HoldComment -Comments $SpecComments -Owner $Owner -Marker $Marker -Since $specT
             if ($h) { [void]$r.Add("$Owner put spec #$($link.Spec) on hold (comment $($h.id))") }
+            elseif ($sl -contains $script:HoldLabel) { [void]$r.Add("$Owner put spec #$($link.Spec) on hold (label $($script:HoldLabel))") }
             if (-not $created -or $created -le $specT) { [void]$r.Add("opened before spec #$($link.Spec) was (last) approved") }
         }
         $plan = Get-SpecPlan -Spec $Spec -Issues $Issues -Owner $Owner -Marker $Marker
@@ -489,6 +493,7 @@ function Get-ViaSpecDecision {
     if ($SliceApprovalEvents -gt 0) { [void]$r.Add('`approved` was added to and removed from this slice by hand; that decision stands over the spec') }
     $hs = Find-HoldComment -Comments $SliceComments -Owner $Owner -Marker $Marker -Since $created
     if ($hs) { [void]$r.Add("$Owner put this slice on hold (comment $($hs.id))") }
+    elseif ($labels -contains $script:HoldLabel) { [void]$r.Add("$Owner put this slice on hold (label $($script:HoldLabel))") }
     # 5. body never edited
     if ($SliceEditedAt) { [void]$r.Add("body edited at $SliceEditedAt, after it was opened") }
     if ($PolicyScope) {
@@ -1865,6 +1870,7 @@ function Get-ViaRequestDecision {
         }
         $h = Find-HoldComment -Comments $RequestComments -Owner $Owner -Marker $Marker
         if ($h) { [void]$r.Add("$Owner put request #$n on hold (comment $($h.id))") }
+        elseif (@(Get-IssueLabelNames $Request) -contains $script:HoldLabel) { [void]$r.Add("$Owner put request #$n on hold (label $($script:HoldLabel))") }
     }
     # the child's own state
     if ("$($Child.state)" -notmatch '^(?i)open$') { [void]$r.Add('issue is closed') }
@@ -1873,6 +1879,7 @@ function Get-ViaRequestDecision {
     if ($ChildApprovalEvents -gt 0) { [void]$r.Add('`approved` was added to and removed from this issue by hand; that decision stands over the request') }
     $hc = Find-HoldComment -Comments $ChildComments -Owner $Owner -Marker $Marker
     if ($hc) { [void]$r.Add("$Owner put this issue on hold (comment $($hc.id))") }
+    elseif ($labels -contains $script:HoldLabel) { [void]$r.Add("$Owner put this issue on hold (label $($script:HoldLabel))") }
     if ($ChildEditedAt) { [void]$r.Add("body edited at $ChildEditedAt, after it was opened") }
     return [pscustomobject]@{ Linked = $true; Eligible = ($r.Count -eq 0); Request = $n; Mode = $mode; PlanAt = $planAt; Listed = $listed; RequestValid = $valid; Reasons = @($r) }
 }
@@ -2178,6 +2185,7 @@ function Get-ViaPolicyDecision {
     $created = Get-IssueCreated $Issue
     $h = Find-HoldComment -Comments $Comments -Owner $Owner -Marker $Marker -Since $created
     if ($h) { [void]$r.Add("$Owner put it on hold (comment $($h.id))"); return (& $mk 'held') }
+    if ($labels -contains $script:HoldLabel) { [void]$r.Add("$Owner put it on hold (label $($script:HoldLabel))"); return (& $mk 'held') }
     # 1. the loop's own proposal
     if ($isSpec -and -not $Policy.IncludeSpecs) { [void]$r.Add('a spec, and the policy excludes specs (includeSpecs: false)') }
     if ($labels -notcontains 'loop:proposal') { [void]$r.Add('missing label loop:proposal') }

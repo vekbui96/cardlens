@@ -37,7 +37,8 @@ for my OK**); Urgency (Normal | Now).
    each issue). When every issue is deployed or closed, the runner posts a plain-language **Synopsis** and
    closes the request.
 
-To stop: comment `/hold` on the request (all of its issues) or on one issue; or close it. Editing the
+To stop: comment `/hold` on the request (all of its issues) or on one issue; or close it. The label `loop:hold`
+(what the ops hub's inbox Hold adds) is an alias of `/hold` while it is on (ops consolidation decision 5). Editing the
 request after its plan voids the via-request approval (approve issues by hand, or file a new request).
 The loop can never file a request, add or remove `loop:request`, edit a request, add `approved`, or mark a
 preference confirmed (guard.mjs; test-guard.mjs cases).
@@ -535,7 +536,7 @@ the guard denies it and `merge-pr.ps1` refuses `innovation/**`):
 - **The notice and your veto.** When an issue first qualifies, the runner (never a session) posts ONE comment:
   "Auto-approves via Ve's policy at <time> unless you comment `/hold`. Policy: innovation/AUTONOMY.json", and records
   it in `<LOOP_HOME>\state\via-policy.json`. Six hours later it is built without an `approved` label (the watcher
-  starts a run when the window ends). To stop it for good: comment `/hold` (or `hold`), close it, or edit its body
+  starts a run when the window ends). To stop it for good: comment `/hold` (or `hold`; the label `loop:hold` is its alias), close it, or edit its body
   (an edit after the notice cancels the auto-approval). Adding `approved` yourself builds it at once. Removing
   `approved` after adding it is a decision too: no auto-approval.
 - **Backstops.** `check-approval.ps1` reports `approval: via-policy (vetoes at <time>)` while the window runs and

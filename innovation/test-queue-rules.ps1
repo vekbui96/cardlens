@@ -487,6 +487,10 @@ $d = Vs (VsIss 117 'Value over time chart on Home' -Body (VsBody 4) -State 'CLOS
 Check (-not $d.Eligible -and (Why $d) -match 'slice is closed') 'closed slice -> not auto-approved'
 $d = Vs $s4 -Comments @((VsCmt '/hold' -At '2026-11-22T01:00:00Z'))
 Check (-not $d.Eligible -and (Why $d) -match 'put this slice on hold') '/hold comment from Ve -> vetoed'
+$d = Vs (VsIss 117 'Home (phone/desktop): Value over time chart on Home' @('loop:proposal', 'loop:hold') -Body (VsBody 4) -Created '2026-11-22T00:24:55Z')
+Check (-not $d.Eligible -and (Why $d) -match 'put this slice on hold \(label loop:hold\)') "loop:hold on the slice (the /hold alias) -> vetoed ($(Why $d))"
+$d = Vs $s4 -Spec (VsIss 108 'Spec: Collection value over time' @('loop:proposal', 'approved', 'loop:spec', 'loop:hold') $vsSpecBody -Created '2026-11-20T16:39:09Z')
+Check (-not $d.Eligible -and (Why $d) -match 'put spec #108 on hold \(label loop:hold\)') "loop:hold on the spec -> every slice held ($(Why $d))"
 $d = Vs $s4 -Comments @((VsCmt 'Hold: let me check the colours first' -At '2026-11-22T01:00:00Z'))
 Check (-not $d.Eligible) '"hold ..." (no slash, any case) also vetoes'
 $d = Vs $s4 -Comments @((VsCmt '/hold' -At '2026-11-22T01:00:00Z' -By 'stranger'))
@@ -848,6 +852,11 @@ Check ((Vr -REdited '2026-11-22T18:39:00Z').Eligible) 'request edited before the
 # holds
 Check (-not (Vr -RComments @($plan, (RqCmt '/hold' '2026-11-22T19:00:00Z' -Id 30))).Eligible) 'Ve''s /hold on the request -> not approved'
 Check (-not (Vr -CComments @((RqCmt 'hold please' '2026-11-22T19:00:00Z' -Id 31))).Eligible) 'Ve''s hold on the child -> not approved'
+# loop:hold is the label alias of /hold (Ve 2026-12-04, ops consolidation decision 5)
+$d = Vr -Request (RqIss -L 'loop:request', 'loop:planned', 'loop:hold')
+Check (-not $d.Eligible -and (Why $d) -match 'on hold \(label loop:hold\)') "loop:hold on the request -> not approved ($(Why $d))"
+$d = Vr -Child (Kid -L 'loop:proposal', 'size:small', 'loop:hold')
+Check (-not $d.Eligible -and (Why $d) -match 'put this issue on hold \(label loop:hold\)') "loop:hold on the child -> not approved ($(Why $d))"
 Check ((Vr -CComments @((RqCmt '/hold' '2026-11-22T19:00:00Z' -By 'stranger' -Id 32))).Eligible) 'someone else''s /hold does not count'
 Check ((Vr -RComments @($plan, (RqCmt "$mk`n/hold" '2026-11-22T19:00:00Z' -Id 33))).Eligible) 'a loop comment starting /hold does not count'
 # the child
