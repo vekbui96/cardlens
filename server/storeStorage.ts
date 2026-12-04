@@ -112,6 +112,10 @@ export function sqliteTableStorage<T>(handle: StoreDb, codec: TableCodec<T>): St
     label,
     load() {
       if (!handle.ok) return { kind: "corrupt", reason: handle.reason };
+      // Version BEFORE the rows: a commit by the other process between the two then reads as
+      // unseen and the next request reloads. Read after, it would be marked seen while the
+      // rows predate it, and the reader would serve them until the next write (#416).
+      const seenVersion = dataVersion();
       let rows: Record<string, unknown>[];
       try {
         rows = handle.db.prepare(`SELECT key, seq, doc FROM ${codec.table} ORDER BY seq, key`).all();
@@ -136,7 +140,7 @@ export function sqliteTableStorage<T>(handle: StoreDb, codec: TableCodec<T>): St
         seen.set(key, { seq, text: doc });
       }
       last = seen;
-      version = dataVersion();
+      version = seenVersion;
       return codec.fromDocs(docs);
     },
     save(value) {
