@@ -19,6 +19,7 @@ protected, so Ve merges it.
 
 ## Lessons
 
+- 2026-12-03 [ci] GitHub can create a PR's CI run 10 minutes or more late: on a ci-infra retry, check gh run list for the existing head before pushing anything.
 - 2026-12-03 [tools] The guard reads a progress -Detail that names a .ps1 script as a script call and blocks it: describe the step in words.
 - 2026-12-03 [tools] A standalone Start-Sleep 120 can be refused by the tool harness: a background deploy sends a completion notice, so wait for that.
 - 2026-12-03 [ci] Playwright E2E runs in 3 shards and its required result appears only after all finish: a slow shard makes wait-ci.ps1 refuse it as missing.
