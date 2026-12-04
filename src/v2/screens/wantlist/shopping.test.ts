@@ -6,11 +6,47 @@ import {
   parseBudget,
   pickedTotal,
   shoppingText,
+  unloadedPicks,
   wantedLine,
   withSingleRarities,
   withSingleSets,
   type ShoppingEntry,
 } from "./shopping.ts";
+
+describe("picks whose card has not loaded", () => {
+  const loaded = buildShopping([
+    { cardId: "sv1-2", name: "A", setName: "One", collectorNumber: "2", finish: "normal", price: 3 },
+  ]);
+  const nothing = { setListMissing: false, sets: [], cards: [] };
+  const count = (ids: string[], waiting: Partial<Parameters<typeof unloadedPicks>[2]>) =>
+    unloadedPicks(loaded, new Set(ids), { ...nothing, ...waiting });
+
+  it("counts a pick whose set failed or is loading, also one with only a set name in its id", () => {
+    const sets = [{ setId: "sv2", setName: "Two Sets" }];
+    expect(count(["sv2-1", "Two Sets-9", "sv1-2"], { sets })).toBe(2);
+  });
+
+  it("counts a pick whose single wanted card has no result", () => {
+    expect(count(["sv9-7"], { cards: ["sv9-7"] })).toBe(1);
+  });
+
+  it("counts every pick not listed while the set list is missing", () => {
+    expect(count(["sv2-1", "sv1-2"], { setListMissing: true })).toBe(1);
+  });
+
+  it("leaves out a pick gone from a loaded set, and counts nothing without picks", () => {
+    expect(count(["sv1-1"], { sets: [{ setId: "sv2", setName: "Two" }] })).toBe(0);
+    expect(count([], { setListMissing: true })).toBe(0);
+  });
+
+  it("marks the budget as partial, on screen and in the copied text", () => {
+    expect(budgetLine(100, 80, true)).toBe("at most $20.00 left of $100.00");
+    expect(budgetLine(100, 120, true)).toBe("at least $20.00 over the $100.00 budget");
+    const text = shoppingText(loaded, new Set(["sv2-1"]), 100, ["1 set"], loaded, 1);
+    expect(text).toContain("1 pick not loaded, not in the total");
+    expect(text).toContain("Budget: at most $100.00 left of $100.00");
+  });
+});
 
 const entry = (cardId: string, price: number | null, name = cardId): ShoppingEntry => ({
   cardId,

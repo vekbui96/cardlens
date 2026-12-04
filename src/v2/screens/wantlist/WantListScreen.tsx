@@ -227,6 +227,7 @@ export function WantListScreen() {
       </p>
     ) : null;
   const notLoaded = [
+    ...(setsFailed ? ["your sets"] : []),
     ...(failed > 0 ? [plural(failed, "set", "sets")] : []),
     ...(missingCards.length > 0 ? [plural(missingCards.length, "wanted card", "wanted cards")] : []),
   ];
@@ -408,6 +409,12 @@ export function WantListScreen() {
           all={allShopping}
           notLoaded={notLoaded}
           ready={loading === 0 && singlesPending === 0}
+          canCopy={(loading === 0 || setsFailed) && singlesPending === 0}
+          waiting={{
+            setListMissing: sets === undefined,
+            sets: started.filter((s) => !states[s.setId]?.want),
+            cards: wanted.filter((id) => !singles[id]),
+          }}
         />
       ) : null}
 

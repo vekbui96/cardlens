@@ -10,8 +10,12 @@ import {
   parseBudget,
   pickedTotal,
   shoppingText,
+  unloadedLine,
+  unloadedPicks,
+  NOTHING_WAITING,
   type ShoppingEntry,
   type ShoppingList,
+  type WaitingSources,
 } from "./shopping.ts";
 import { holdShoppingMemory, readShoppingMemory } from "./shoppingMemory.ts";
 import styles from "./wantlist.module.css";
@@ -26,6 +30,8 @@ export function ShoppingView({
   all = list,
   notLoaded,
   ready,
+  canCopy = ready,
+  waiting = NOTHING_WAITING,
 }: {
   list: ShoppingList;
   /** The list before the Set and rarity filters: what ticks are counted against. */
@@ -33,6 +39,10 @@ export function ShoppingView({
   /** Names of what could not be loaded, so the copied list says so. */
   notLoaded: readonly string[];
   ready: boolean;
+  /** What is listed has settled, even if the whole list is not `ready`. */
+  canCopy?: boolean;
+  /** What has not arrived, so a tick on it is not passed off as counted. */
+  waiting?: WaitingSources;
 }) {
   const [typed, setTyped] = useState(() => readShoppingMemory().typed);
   const [picked, setPicked] = useState(() => readShoppingMemory().picked);
@@ -46,6 +56,7 @@ export function ShoppingView({
   const budget = parseBudget(typed);
   const chosen = pickedTotal(all, picked);
   const hidden = hiddenPicks(list, all, picked);
+  const unloaded = unloadedPicks(all, picked, waiting);
   const count = list.priced.length + list.unpriced.length;
 
   const toggle = (cardId: string) =>
@@ -56,7 +67,7 @@ export function ShoppingView({
     });
 
   const copyList = async () => {
-    const out = shoppingText(list, picked, budget, notLoaded, all);
+    const out = shoppingText(list, picked, budget, notLoaded, all, unloaded);
     setText(out);
     const ok = await copyLink(out);
     setCopy(ok ? "copied" : "failed");
@@ -84,16 +95,17 @@ export function ShoppingView({
           Picked: {chosen.count} {chosen.count === 1 ? "card" : "cards"}, {amount(chosen.total)}
         </p>
         {hidden > 0 ? <p className={styles.meta}>{hidden} picked hidden by filters</p> : null}
+        {unloaded > 0 ? <p className={styles.meta}>{unloadedLine(unloaded)}</p> : null}
         <p className={styles.meta} data-testid="shopping-budget">
           {budget !== null
-            ? budgetLine(budget, chosen.total)
+            ? budgetLine(budget, chosen.total, unloaded > 0)
             : typed.trim()
               ? "Type a dollar amount, like 150 or 150.50"
               : "No budget set"}
         </p>
       </div>
 
-      {ready && count > 0 ? (
+      {canCopy && count > 0 ? (
         <div className={styles.chips}>
           <Chip onPress={() => void copyList()}>
             {copy === "copied" ? "Shopping list copied" : "Copy shopping list"}
