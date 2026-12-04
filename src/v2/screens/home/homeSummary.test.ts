@@ -201,7 +201,13 @@ describe("syncNotice", () => {
     },
   );
 
-  it.each(["bad-token", "disabled"] as const)(
+  it("names the server's data file, not a switched-off sync", () => {
+    const notice = syncNotice(status("unavailable"));
+    expect(notice?.detail).toMatch(/A data file on the server needs attention/);
+    expect(notice?.detail).not.toMatch(/switched off/);
+  });
+
+  it.each(["bad-token", "disabled", "unavailable"] as const)(
     "speaks up on %s, which stays broken until acted on",
     (state) => {
       const notice = syncNotice(status(state));

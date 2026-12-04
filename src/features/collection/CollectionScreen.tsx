@@ -60,7 +60,7 @@ export function CollectionScreen() {
       if (token) setSyncToken(token);
       return;
     }
-    if (syncStatus.state === "disabled") return; // nothing the device can fix
+    if (syncStatus.state === "disabled" || syncStatus.state === "unavailable") return; // nothing the device can fix
     syncNow();
   };
 

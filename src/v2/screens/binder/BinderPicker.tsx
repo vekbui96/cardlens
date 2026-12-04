@@ -45,7 +45,12 @@ import { setIdFromCardId } from "../../../utils/cardId.ts";
 import { formatUsd } from "../../../utils/format.ts";
 import { resizeToDataUrl } from "../../../utils/imageResize.ts";
 import { uploadBinderImage } from "../../../services/sync/binderImages.ts";
-import { SyncAuthError, SyncDisabledError, SyncTooLargeError } from "../../../services/sync/http.ts";
+import {
+  SyncAuthError,
+  SyncDisabledError,
+  SyncStoreUnavailableError,
+  SyncTooLargeError,
+} from "../../../services/sync/http.ts";
 import { addressPhrase, slotName } from "./pocketText.ts";
 import styles from "./binder.module.css";
 
@@ -359,6 +364,8 @@ function BrowseRow({
  */
 function imageErrorMessage(err: unknown): string {
   if (err instanceof SyncAuthError) return "The server rejected this device's sync token.";
+  if (err instanceof SyncStoreUnavailableError)
+    return "A data file on the server needs attention, so it cannot hold images.";
   if (err instanceof SyncDisabledError) return "The server has sync switched off, so it cannot hold images.";
   if (err instanceof SyncTooLargeError) return "That image is too large, even after resizing.";
   if (err instanceof Error && err.message) return err.message;

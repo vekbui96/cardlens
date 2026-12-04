@@ -3,6 +3,7 @@ import {
   SyncAuthError,
   SyncDisabledError,
   SyncNotFoundError,
+  SyncStoreUnavailableError,
   SyncTooLargeError,
   syncRequest,
 } from "./http.ts";
@@ -39,6 +40,33 @@ describe("syncRequest", () => {
     // fault, and the caller skips instead of retrying forever.
     vi.stubGlobal("fetch", respondWith(500));
     await expect(syncRequest("/api", "t", "/binders")).rejects.not.toBeInstanceOf(SyncNotFoundError);
+  });
+
+  it("tells an unreadable data file on the server apart from sync switched off", async () => {
+    const respond503 = (json: () => Promise<unknown>) =>
+      vi.fn().mockResolvedValue({ status: 503, ok: false, json } as unknown as Response);
+    const failure = () => syncRequest("/api", "t", "/collection").catch((err: unknown) => err);
+
+    vi.stubGlobal(
+      "fetch",
+      respond503(() => Promise.resolve({ error: "store_unavailable", unavailable: ["collection"] })),
+    );
+    const down = await failure();
+    expect(down).toBeInstanceOf(SyncStoreUnavailableError);
+    // Still handled like "disabled" wherever nothing more specific is asked.
+    expect(down).toBeInstanceOf(SyncDisabledError);
+
+    const others = [
+      () => Promise.resolve({ error: "sync_disabled" }),
+      () => Promise.resolve(null),
+      () => Promise.reject(new SyntaxError("not JSON")),
+    ];
+    for (const json of others) {
+      vi.stubGlobal("fetch", respond503(json));
+      const err = await failure();
+      expect(err).toBeInstanceOf(SyncDisabledError);
+      expect(err).not.toBeInstanceOf(SyncStoreUnavailableError);
+    }
   });
 
   it("sends the token as a bearer header", async () => {

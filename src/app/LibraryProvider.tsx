@@ -22,6 +22,7 @@ import {
   CollectionSyncClient,
   SyncAuthError,
   SyncDisabledError,
+  SyncStoreUnavailableError,
   pendingRows,
 } from "../services/sync/collectionSync.ts";
 import { BinderSyncClient } from "../services/sync/binderSync.ts";
@@ -37,7 +38,7 @@ import type { Binder } from "../models/binderLayout.ts";
  * already succeeded and the next attempt recovers. Only `bad-token` and
  * `disabled` need attention, because those stay broken until someone acts.
  */
-export type SyncState = "off" | "idle" | "syncing" | "offline" | "bad-token" | "disabled";
+export type SyncState = "off" | "idle" | "syncing" | "offline" | "bad-token" | "disabled" | "unavailable";
 
 export interface SyncStatus {
   state: SyncState;
@@ -432,6 +433,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       // A wrong token or a server with sync switched off stays broken until
       // someone acts, so those are surfaced distinctly from being offline.
       if (err instanceof SyncAuthError) setSyncState("bad-token");
+      // Before its parent class, which would swallow it.
+      else if (err instanceof SyncStoreUnavailableError) setSyncState("unavailable");
       else if (err instanceof SyncDisabledError) setSyncState("disabled");
       else setSyncState("offline");
       // Surfaced for diagnosis: the status line deliberately says little, which
