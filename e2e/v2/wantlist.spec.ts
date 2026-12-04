@@ -410,7 +410,8 @@ test.describe("want list @visual", () => {
     await expect(page.getByTestId("shopping-total")).toHaveCount(0);
     await page.clock.fastForward("31:00");
     await page.evaluate(() => {
-      for (const key of Object.keys(localStorage)) if (key.includes("printings")) localStorage.removeItem(key);
+      for (const key of Object.keys(localStorage))
+        if (key.includes("printings")) localStorage.removeItem(key);
     });
     await page.route("**/api/printings/base1*", (route) => route.fulfill({ status: 500, body: "" }));
     await page.route("https://api.tcgdex.net/**", (route) => route.abort());
@@ -421,6 +422,8 @@ test.describe("want list @visual", () => {
     await page.clock.runFor(5_000);
     await expect(page.getByRole("main")).toContainText("1 set could not be loaded");
     await expect(page.getByTestId("shopping-total")).toHaveText("Picked: 0 cards, $0.00");
+    await expect(page.getByRole("main")).toContainText("1 pick not loaded, not in the total");
+    await expect(page.getByTestId("shopping-budget")).toHaveText("at most $350.00 left of $350.00");
     await expect(page.getByRole("button", { name: "Copy shopping list" })).toBeVisible();
     await page.getByLabel("Shopping budget (USD)").blur();
     await page.waitForLoadState("networkidle");

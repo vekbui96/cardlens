@@ -66,6 +66,40 @@ export function pickedTotal(
   return { count: chosen.length, total: sum(chosen) };
 }
 
+/** What has not arrived: failed or still loading. */
+export interface WaitingSources {
+  /** The set list itself, so no set's cards are known. */
+  setListMissing: boolean;
+  /** Listed sets with no cards yet. */
+  sets: ReadonlyArray<{ setId: string; setName: string }>;
+  /** Single wanted cards with no result. */
+  cards: readonly string[];
+}
+
+export const NOTHING_WAITING: WaitingSources = { setListMissing: false, sets: [], cards: [] };
+
+/**
+ * Ticked cards that are not in `all` because their data has not arrived. A tick
+ * that is gone from a loaded set (the card is owned now) is not one.
+ */
+export function unloadedPicks(
+  all: ShoppingList,
+  picked: ReadonlySet<string>,
+  waiting: WaitingSources,
+): number {
+  const listed = new Set([...all.priced, ...all.unpriced].map((e) => e.cardId));
+  // A card the catalog does not name is listed under its set's name instead of its id.
+  const sources = new Set(waiting.sets.flatMap((s) => [s.setId, s.setName]));
+  return [...picked].filter(
+    (id) =>
+      !listed.has(id) &&
+      (waiting.setListMissing || waiting.cards.includes(id) || sources.has(setIdFromCardId(id))),
+  ).length;
+}
+
+export const unloadedLine = (n: number): string =>
+  `${plural(n, "pick", "picks")} not loaded, not in the total`;
+
 /**
  * The header's count of single wanted cards, e.g. "plus 3 wanted cards · $42.10 · 1 unpriced".
  * `pending` and `failed` cards are not in `list`, so the sum then says it is partial.
@@ -111,12 +145,12 @@ export function parseBudget(typed: string): number | null {
   return /^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(text) ? Number(text) : null;
 }
 
-/** "$20.00 left of $100.00", or how far over. */
-export function budgetLine(budget: number, spent: number): string {
+/** "$20.00 left of $100.00", or how far over. `partial`: `spent` is short of some picks. */
+export function budgetLine(budget: number, spent: number, partial = false): string {
   const left = cents(budget - spent);
   return left < 0
-    ? `${amount(-left)} over the ${amount(budget)} budget`
-    : `${amount(left)} left of ${amount(budget)}`;
+    ? `${partial ? "at least " : ""}${amount(-left)} over the ${amount(budget)} budget`
+    : `${partial ? "at most " : ""}${amount(left)} left of ${amount(budget)}`;
 }
 
 const line = (e: ShoppingEntry): string =>
@@ -130,6 +164,8 @@ export function shoppingText(
   notLoaded: readonly string[] = [],
   /** The list before filtering: a pick a filter hides still counts. */
   all: ShoppingList = list,
+  /** Picks whose card has not loaded, so the sums are partial. */
+  unloaded = 0,
 ): string {
   const blocks: string[] = ["Shopping list"];
   if (list.priced.length > 0) blocks.push(list.priced.map(line).join("\n"));
@@ -147,7 +183,8 @@ export function shoppingText(
     const note = hidden > 0 ? ` (${hidden} hidden by filters)` : "";
     summary.push(`Picked: ${plural(chosen.count, "card", "cards")}, ${amount(chosen.total)}${note}`);
   }
-  if (budget !== null) summary.push(`Budget: ${budgetLine(budget, chosen.total)}`);
+  if (unloaded > 0) summary.push(unloadedLine(unloaded));
+  if (budget !== null) summary.push(`Budget: ${budgetLine(budget, chosen.total, unloaded > 0)}`);
   blocks.push(summary.join("\n"));
   if (notLoaded.length > 0) blocks.push(`Not included: ${notLoaded.join(", ")} could not be loaded`);
   return blocks.join("\n\n");
