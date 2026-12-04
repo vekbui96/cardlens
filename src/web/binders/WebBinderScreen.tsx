@@ -45,7 +45,12 @@ import { BinderSettings } from "./BinderSettings.tsx";
 import { BinderCopyList } from "./BinderCopyList.tsx";
 import { resizeToDataUrl } from "../../utils/imageResize.ts";
 import { imageSlotSrc, uploadBinderImage } from "../../services/sync/binderImages.ts";
-import { SyncAuthError, SyncDisabledError, SyncTooLargeError } from "../../services/sync/http.ts";
+import {
+  SyncAuthError,
+  SyncDisabledError,
+  SyncStoreUnavailableError,
+  SyncTooLargeError,
+} from "../../services/sync/http.ts";
 import styles from "./WebBinderScreen.module.css";
 
 /**
@@ -58,6 +63,8 @@ import styles from "./WebBinderScreen.module.css";
  */
 function imageErrorMessage(err: unknown): string {
   if (err instanceof SyncAuthError) return "The server rejected this device's sync token.";
+  if (err instanceof SyncStoreUnavailableError)
+    return "A data file on the server needs attention, so it cannot hold images.";
   if (err instanceof SyncDisabledError) return "The server has sync switched off, so it cannot hold images.";
   if (err instanceof SyncTooLargeError) return "That image is too large, even after resizing.";
   if (err instanceof Error && err.message) return err.message;

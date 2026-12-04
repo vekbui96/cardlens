@@ -20,6 +20,12 @@ export function syncLine(status: SyncStatus): { label: string; hint: string; on:
       return { label: "Sync: token rejected", hint: "Select to re-enter", on: false };
     case "disabled":
       return { label: "Sync: off on server", hint: "COLLECTION_TOKEN not set", on: false };
+    case "unavailable":
+      return {
+        label: "Sync: server data unavailable",
+        hint: "A data file on the server needs attention",
+        on: false,
+      };
     case "offline":
       return {
         label: "Sync: offline",

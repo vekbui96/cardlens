@@ -21,7 +21,13 @@ export interface SyncResult {
 }
 
 // Re-exported so existing callers keep importing sync errors from one place.
-export { REQUEST_TIMEOUT_MS, SyncAuthError, SyncDisabledError, SyncTooLargeError } from "./http.ts";
+export {
+  REQUEST_TIMEOUT_MS,
+  SyncAuthError,
+  SyncDisabledError,
+  SyncStoreUnavailableError,
+  SyncTooLargeError,
+} from "./http.ts";
 
 /** Rows that changed locally since the last successful push. */
 export function pendingRows(rows: OwnedPrinting[], lastPushedAt: number): OwnedPrinting[] {

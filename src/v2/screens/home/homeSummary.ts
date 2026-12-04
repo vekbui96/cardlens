@@ -203,8 +203,9 @@ export interface SyncNotice {
  * status that is correct and needs nothing — and would train the reader to skip
  * the row on the two occasions it matters.
  *
- * Those two are the ones that stay broken until someone acts: a token the server
- * rejected, and a server with sync switched off. Everything else — off, idle,
+ * Those are the ones that stay broken until someone acts: a token the server
+ * rejected, a server with sync switched off, and a server that cannot read one
+ * of its data files. Everything else — off, idle,
  * syncing, offline — either recovers by itself or was chosen deliberately, and
  * the shell's label is the right size for it.
  *
@@ -226,6 +227,12 @@ export function syncNotice(status: SyncStatus): SyncNotice | null {
         label: syncLine(status).label,
         detail:
           "This server has collection sync switched off, so there is nothing to sync with. Everything you mark is still saved on this device.",
+      };
+    case "unavailable":
+      return {
+        label: syncLine(status).label,
+        detail:
+          "A data file on the server needs attention, so nothing can sync until it is fixed. Everything you mark is still saved on this device.",
       };
     default:
       return null;

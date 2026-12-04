@@ -18,6 +18,31 @@ export class SyncDisabledError extends Error {
   }
 }
 
+/**
+ * The server is configured but cannot read one of its own data files.
+ *
+ * A subclass, because it is handled like "disabled" everywhere (broken until
+ * someone acts on the server); only the words differ, so the fix looked for is
+ * the data file and not the token.
+ */
+export class SyncStoreUnavailableError extends SyncDisabledError {
+  constructor() {
+    super();
+    this.message = "a data file on the server needs attention";
+    this.name = "SyncStoreUnavailableError";
+  }
+}
+
+/** A 503 with no readable body (a proxy page, say) is not this. */
+async function isStoreUnavailable(res: Response): Promise<boolean> {
+  try {
+    const body = (await res.json()) as { error?: unknown } | null;
+    return body?.error === "store_unavailable";
+  } catch {
+    return false;
+  }
+}
+
 export class SyncAuthError extends Error {
   constructor() {
     super("the sync token was rejected");
@@ -89,7 +114,9 @@ export async function syncRequest<T>(
   // until the user acts, so retrying silently forever would hide a wrong token
   // behind an "offline" label.
   if (res.status === 401) throw new SyncAuthError();
-  if (res.status === 503) throw new SyncDisabledError();
+  if (res.status === 503) {
+    throw (await isStoreUnavailable(res)) ? new SyncStoreUnavailableError() : new SyncDisabledError();
+  }
   if (res.status === 413) throw new SyncTooLargeError();
   if (res.status === 404) throw new SyncNotFoundError();
   if (!res.ok) throw new Error(`sync failed (HTTP ${res.status})`);

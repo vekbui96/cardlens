@@ -29,6 +29,14 @@ describe("syncLine", () => {
     expect(syncLine(status({ state: "disabled" })).hint).toMatch(/COLLECTION_TOKEN/);
   });
 
+  it("does not blame the token when a data file on the server is unreadable", () => {
+    expect(syncLine(status({ state: "unavailable" }))).toEqual({
+      label: "Sync: server data unavailable",
+      hint: "A data file on the server needs attention",
+      on: false,
+    });
+  });
+
   it("reassures rather than alarms when offline", () => {
     const line = syncLine(status({ state: "offline" }));
     expect(line.hint).toMatch(/retry/i);
