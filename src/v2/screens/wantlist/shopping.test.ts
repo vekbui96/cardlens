@@ -4,6 +4,7 @@ import {
   buildShopping,
   filterSingles,
   parseBudget,
+  singleOnlyRarities,
   pickedTotal,
   shoppingText,
   unloadedPicks,
@@ -110,6 +111,29 @@ describe("filter options with single wanted cards", () => {
   it("adds each rarity once, within the chosen set", () => {
     expect(withSingleRarities(["Rare Holo"], singles, null)).toEqual(["Rare Holo", "Rare Holo VMAX"]);
     expect(withSingleRarities(["Common"], singles, "base1")).toEqual(["Common", "Rare Holo"]);
+  });
+});
+
+describe("rarities only single wanted cards have", () => {
+  const singles: ShoppingEntry[] = [
+    { ...entry("swsh3-20", 12.5), rarity: "Rare Holo VMAX" },
+    { ...entry("base1-4", 300), rarity: "Rare Holo" },
+    entry("base1-9", 5),
+  ];
+
+  it("picks out a rarity no set card has", () => {
+    expect(singleOnlyRarities(["Rare Holo VMAX"], ["Rare Holo"], singles)).toEqual(["Rare Holo VMAX"]);
+  });
+
+  it("keeps a rarity a set card shares, also in a mixed pick", () => {
+    expect(singleOnlyRarities(["Rare Holo", "Rare Holo VMAX"], ["Rare Holo"], singles)).toEqual([
+      "Rare Holo VMAX",
+    ]);
+  });
+
+  it("keeps a rarity no single wanted card has", () => {
+    expect(singleOnlyRarities(["Common"], [], singles)).toEqual([]);
+    expect(singleOnlyRarities(["Rare Holo VMAX"], [], [])).toEqual([]);
   });
 });
 

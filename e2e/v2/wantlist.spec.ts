@@ -248,6 +248,37 @@ test.describe("want list", () => {
     await expect(set).toHaveValue("swsh3");
   });
 
+  test("a rarity only a wanted card has is ignored outside Shopping view, and kept", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    const main = page.getByRole("main");
+    const full = "To finish: 5 cards missing across 3 sets, 3 priced, about $378.42, 2 unpriced";
+    const chip = page.getByRole("button", { name: "Shopping view" });
+    const rarity = main.getByRole("button", { name: "Rare Holo VMAX" });
+    await expect(page.getByTestId("want-headline")).toHaveText(full);
+    await chip.click();
+    await rarity.click();
+    await expect(main.getByRole("checkbox")).toHaveCount(1);
+
+    await chip.click();
+    await expect(page.getByTestId("want-headline")).toHaveText(full);
+    await expect(main.getByRole("heading", { name: "Obsidian Flames", level: 2 })).toBeVisible();
+    await expect(rarity).toHaveCount(0);
+    await expect(main.getByRole("button", { name: "Clear filters" })).toHaveCount(0);
+    // Another change made here does not drop the ignored choice.
+    await main.getByRole("button", { name: "Most expensive first" }).click();
+    await main.getByRole("button", { name: "Rare Holo", exact: true }).click();
+    await main.getByRole("button", { name: "Clear filters" }).click();
+    await expect(page.getByTestId("want-headline")).toHaveText(full);
+
+    await page.reload();
+    await expect(page.getByTestId("want-headline")).toHaveText(full);
+    if ((await chip.getAttribute("aria-pressed")) !== "true") await chip.click();
+    await expect(rarity).toHaveAttribute("aria-pressed", "true");
+    await expect(main.getByRole("checkbox")).toHaveCount(1);
+  });
+
   test("the shopping view's Set filter applies to single wanted cards too", async ({ page }) => {
     await seedWantList(page);
     await seedChased(page);
