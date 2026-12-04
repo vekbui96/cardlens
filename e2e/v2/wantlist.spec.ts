@@ -215,6 +215,39 @@ test.describe("want list", () => {
     await expect(page.getByLabel("Shopping budget (USD)")).toBeVisible();
   });
 
+  test("Shopping view offers the set and rarity of a single wanted card", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await openV2(page, "/wantlist");
+    const main = page.getByRole("main");
+    const set = main.getByLabel("Set");
+    const full = "To finish: 5 cards missing across 3 sets, 3 priced, about $378.42, 2 unpriced";
+    await expect(page.getByTestId("want-headline")).toHaveText(full);
+    // Outside Shopping view the menu lists only started and chased sets.
+    await expect(set.locator("option", { hasText: "Darkness Ablaze" })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await expect(set.locator("option", { hasText: "Darkness Ablaze" })).toHaveCount(1);
+    const rarity = main.getByRole("button", { name: "Rare Holo VMAX" });
+    await rarity.click();
+    await expect(main.getByRole("checkbox")).toHaveCount(1);
+    await expect(page.getByTestId("want-singles")).toHaveText("plus 1 wanted card · $12.50");
+    await rarity.click();
+
+    await set.selectOption("swsh3");
+    await expect(main.getByRole("checkbox", { name: /Charizard VMAX/ })).toBeVisible();
+    await expect(main.getByRole("checkbox")).toHaveCount(1);
+    await expect(page.getByTestId("want-singles")).toHaveText("plus 1 wanted card · $12.50");
+
+    // Off again: the singles-only set reads as All sets, and comes back with Shopping view.
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await expect(set).toHaveValue("");
+    await expect(page.getByTestId("want-headline")).toHaveText(full);
+    await expect(main.getByRole("heading", { name: "Obsidian Flames", level: 2 })).toBeVisible();
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await expect(set).toHaveValue("swsh3");
+  });
+
   test("the shopping view's Set filter applies to single wanted cards too", async ({ page }) => {
     await seedWantList(page);
     await seedChased(page);
