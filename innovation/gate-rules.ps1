@@ -21,7 +21,7 @@
   Get-RetryDecision   may an approved issue with loop:failed get its one automatic retry?
   Get-PrecheckDecision  does this run have anything to do at all, before claude is started?
   Get-PlanBudgetVerdict / Test-BudgetAllowsModel / Split-BuildableByBudget  the ops hub's plan-budget
-                      verdict (normal | no-opus | hold; fails open) and which sessions it lets start
+                      verdict (normal | no-opus | hold; stale or missing = unknown = no Opus) and which sessions it lets start
   Get-LoopMdSections / Get-SessionConfig / Get-SessionModel  one session per job: its prompt, model, caps
   Get-BuildModelChoice / Test-ProposalNeedsServer  Sonnet or Opus for one build (Opus: model:opus, server, retry)
   Get-RunTimeBudget   the run's minutes, kept inside the scheduled task's ExecutionTimeLimit
@@ -1330,18 +1330,20 @@ function Get-RetryDecision {
 # ---- plan budget -------------------------------------------------------------------------------------
 # The ops hub writes D:\hub\state\plan-budget.json every 15 min (schema 1): verdict normal | no-opus | hold
 # from the Max plan's 5-hour and weekly utilization, which the loop shares with Ve's interactive use. The
-# runner (never claude) reads it before every session. It FAILS OPEN: the hub is optional and the plan's own
-# limits are the backstop, so a missing, unreadable, unknown-schema, unknown-verdict or stale file means
-# normal (with Warn = $true, logged as a WARN).
+# runner (never claude) reads it before every session. A missing, unreadable, unknown-schema, unknown-verdict or
+# stale file is `unknown`, and unknown means no Opus (Ve 2026-12-04, ops consolidation decision 8: one stale rule
+# for all automation): Verdict no-opus, Unknown = $true, Warn = $true (logged as a WARN). Before that it failed
+# open to normal. A stale hold is unknown too (no Opus, not a hold): the hub's queue reads it the same way.
 $script:PlanBudgetPath = 'D:\hub\state\plan-budget.json'
 $script:PlanBudgetVerdicts = @('normal', 'no-opus', 'hold')
 
 # $Text: the file's content ($null / '' when the file is missing); $ReadError: why it could not be read.
-# Returns Verdict (normal | no-opus | hold), Reason (one line for the log and summary), Warn (fell open).
+# Returns Verdict (normal | no-opus | hold), Reason (one line for the log and summary), Warn (the file could not be
+# used) and Unknown (the verdict is the decision-8 stand-in, not the hub's).
 function Get-PlanBudgetVerdict {
     param([AllowNull()][AllowEmptyString()][string]$Text, [datetime]$NowUtc = [datetime]::UtcNow, [switch]$Ignore, [string]$ReadError = '')
-    $mk = { param([string]$V, [string]$Why, [bool]$Warn) [pscustomobject]@{ Verdict = $V; Reason = $Why; Warn = $Warn } }
-    $open = { param([string]$Why) & $mk 'normal' "plan budget $($Why): treated as normal (fail open)" $true }
+    $mk = { param([string]$V, [string]$Why, [bool]$Warn, [bool]$Unknown = $false) [pscustomobject]@{ Verdict = $V; Reason = $Why; Warn = $Warn; Unknown = $Unknown } }
+    $open = { param([string]$Why) & $mk 'no-opus' "plan budget unknown ($Why): no Opus (Ve 2026-12-04, decision 8)" $true $true }
     if ($Ignore) { return (& $mk 'normal' 'plan budget not consulted (-IgnoreBudget)' $false) }
     if ($ReadError) { return (& $open "file unreadable ($(ConvertTo-SafeLine $ReadError 120))") }
     if ([string]::IsNullOrWhiteSpace($Text)) { return (& $open 'file missing or empty') }
@@ -1360,7 +1362,7 @@ function Get-PlanBudgetVerdict {
     $staleMin = 30; $sv = 0
     if ([int]::TryParse("$($j.staleAfterMinutes)", [ref]$sv) -and $sv -gt 0) { $staleMin = $sv }
     $age = ($NowUtc.ToUniversalTime() - $gen).TotalMinutes
-    if ($age -gt $staleMin) { return (& $open "is stale (generated $([int]$age) min ago, stale after $staleMin)") }
+    if ($age -gt $staleMin) { return (& $open "stale: generated $([int]$age) min ago, stale after $staleMin") }
     $use = @()
     foreach ($w in @(@('fiveHour', '5h'), @('weekly', 'week'))) {
         $o = $j.($w[0]); if ($o -and $null -ne $o.pct -and "$($o.pct)" -ne '') { $use += "$($w[1]) $($o.pct)%" }
@@ -1584,6 +1586,64 @@ function New-DrainState {
         buildCapped = $BuildCapped; policyDueAt = $PolicyDueAt; mergeDueAt = $MergeDueAt; history = @($h) }
 }
 
+# ==================================================================================================
+# Daily run cap (Ve 2026-12-04, ops consolidation decision 2: CardLens paces at 12 runs a day; 12-03 started 25, mostly
+# watcher drains about every 40 min). Counted from the run logs: every run-<yyyyMMdd>-<HHmmss>.log of the local day is
+# one start, the same files the ops hub's dispatcher counts (its queue reads $script:RunCapPerDay from this file), so
+# the loop and the queue agree on the count. Two limits:
+#   RunCapPerDay (hard): a start that finds this many run logs for today is refused BEFORE it writes its own run log
+#     (run-loop.ps1; logged to logs\run-cap-<yyyyMM>.log instead). It writes a run-capped drain.json
+#     (New-RunCappedDrainState) so the watcher's drain and the queue both wait for the next local day, then re-check.
+#   DrainRunCapPerDay (soft): a FULL run that ends with this many run logs for today marks its drain.json buildCapped,
+#     so Get-DrainDecision (the watcher's and the queue's) starts no more drains today. The runs left under the hard
+#     cap stay for Ve's approvals, requests and the daily run.
+# Selftests, dry runs, the weekly product review and -IgnoreRunCap (Ve's supervised runs) are never refused.
+# ==================================================================================================
+$script:RunCapPerDay = 12
+$script:DrainRunCapPerDay = 10
+
+# How many runs started on $Day: log file names matching run-<yyyyMMdd of $Day>-<HHmmss>.log.
+function Get-RunCountForDay {
+    param([string[]]$Names = @(), [datetime]$Day = (Get-Date))
+    $rx = '^run-' + $Day.ToString('yyyyMMdd') + '-\d{6}\.log$'
+    return @($Names | Where-Object { "$_" -match $rx }).Count
+}
+
+# At the start of a run. $RunsToday: run logs for today, this run's not yet written. Refuse + Reason.
+function Get-RunCapDecision {
+    param([int]$RunsToday, [int]$Cap = $script:RunCapPerDay, [switch]$Exempt, [string]$ExemptWhy = '')
+    $mk = { param([bool]$R, [string]$Why) [pscustomobject]@{ Refuse = $R; Reason = $Why } }
+    if ($Cap -le 0) { return (& $mk $false 'no daily run cap') }
+    if ($Exempt) { return (& $mk $false "daily run cap not applied ($ExemptWhy); $RunsToday of $Cap runs today") }
+    if ($RunsToday -ge $Cap) { return (& $mk $true "daily run cap: $RunsToday of $Cap runs already started today; the next run starts after midnight") }
+    return (& $mk $false "run $($RunsToday + 1) of $Cap today")
+}
+
+# At the end of a FULL run. $RunsToday: run logs for the day the run ends, this run's included. '' = drains may go on,
+# else the buildCapped text for drain.json.
+function Get-DrainRunCapReason {
+    param([int]$RunsToday, [int]$DrainCap = $script:DrainRunCapPerDay, [int]$Cap = $script:RunCapPerDay)
+    if ($DrainCap -le 0 -or $RunsToday -lt $DrainCap) { return '' }
+    return "daily run cap: $RunsToday runs today, drains stop at $DrainCap (the rest of the $Cap are kept for approvals and the daily run)"
+}
+
+# The drain.json a refused start writes: the previous one (its buildable list, needs-Ve, history) under this start's
+# run id, ended now, buildCapped = $Reason (so no drain today), runCapped = $Reason (it checked nothing: the hub's
+# queue does not read its buildable list as the loop's verdict), and policyDueAt = the next local midnight with no
+# look window, so a drain starts after midnight even when nothing was buildable (an approval refused tonight is built
+# then instead of waiting for the daily run). The history is not touched (a refused start is not a run).
+function New-RunCappedDrainState {
+    param($Previous = $null, [string]$RunId, [datetime]$Now = (Get-Date), [string]$Reason)
+    $midnight = $Now.Date.AddDays(1)
+    if ($midnight.Kind -eq [DateTimeKind]::Unspecified) { $midnight = [datetime]::SpecifyKind($midnight, [DateTimeKind]::Local) }
+    $g = { param([string]$N, $D) if ($Previous -and $Previous.PSObject.Properties.Name -contains $N) { return $Previous.$N }; return $D }
+    $b = @(@(& $g 'buildable' @()) | Where-Object { "$_" -match '^\d+$' } | ForEach-Object { [int]"$_" })
+    $head = 0; if ($b.Count -gt 0) { $head = $b[0] }
+    return [ordered]@{ schema = 1; runId = $RunId; endedAt = $Now.ToString('o'); result = 'RUN-CAPPED'; buildable = @($b); head = $head
+        needsOpus = @(@(& $g 'needsOpus' @()) | Where-Object { "$_" -match '^\d+$' } | ForEach-Object { [int]"$_" }); progress = 0; rolledBack = [bool](& $g 'rolledBack' $false)
+        needsVe = ("$(& $g 'needsVe' $false)" -eq 'True'); buildCapped = $Reason; runCapped = $Reason
+        policyDueAt = $midnight.ToUniversalTime().ToString('o'); mergeDueAt = ''; history = @(@(& $g 'history' @()) | Where-Object { $_ }) }
+}
 # May the watcher start the loop's task to drain the queue now? $Drain: the parsed drain.json; $Running: the task is
 # running or a live run holds the loop's lock; $Verdict: the ops hub's plan-budget verdict; $Done: the watcher's
 # state keys (a drain key starts at most one run per finished run). Start + Key + Reason. In order:

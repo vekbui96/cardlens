@@ -171,7 +171,7 @@ Check (-not $c.Certain -and $c.Reason -match 'rollback: ROLLBACK FAILED') 'rollb
 $c = Get-DeployCertainty -SessionStart $t0 -MergeRec $m -DeployRec ([pscustomobject]@{ mergeSha = 'ffffffffffffffffffffffffffffffffffffffff'; status = 'DEPLOY OK' })
 Check (-not $c.Certain) 'a DEPLOY OK for another merge does not count'
 
-# ---- plan budget (the ops hub's D:\hub\state\plan-budget.json; fails open) ------------------------------
+# ---- plan budget (the ops hub's D:\hub\state\plan-budget.json; stale or missing = unknown = no Opus) ------
 $now = [datetime]::Parse('2026-11-20T18:00:00Z', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AssumeUniversal,AdjustToUniversal')
 function Bj { param([string]$V = 'normal', [string]$Gen = '2026-11-20T17:50:00Z', $Schema = 1, $Stale = 30, [string[]]$Reasons = @('5h 91% >= 85'))
     ([ordered]@{ schema = $Schema; generatedAt = $Gen; verdict = $V; reasons = @($Reasons); fiveHour = [ordered]@{ pct = 91; resetsAt = '2026-11-20T20:00:00Z'; observedAt = $Gen }; weekly = $null; thresholds = @{}; staleAfterMinutes = $Stale } | ConvertTo-Json -Depth 5) }
@@ -187,20 +187,21 @@ foreach ($c in @(
         @{ T = (Bj 'pause'); W = 'unknown' }, @{ T = (Bj 'hold' -Gen 'yesterday'); W = 'generatedAt' },
         @{ T = (Bj 'hold' -Gen '2026-11-20T17:29:00Z'); W = 'stale' })) {
     $b = Get-PlanBudgetVerdict -Text $c.T -NowUtc $now
-    Check ($b.Verdict -eq 'normal' -and $b.Warn -and $b.Reason -match $c.W -and $b.Reason -match 'fail open') "fails open: $($c.W) -> normal + WARN ($($b.Reason))"
+    Check ($b.Verdict -eq 'no-opus' -and $b.Unknown -and $b.Warn -and $b.Reason -match $c.W -and $b.Reason -match 'unknown' -and $b.Reason -match 'no Opus') "decision 8: $($c.W) -> unknown = no-opus + WARN ($($b.Reason))"
 }
 $b = Get-PlanBudgetVerdict -Text (Bj 'hold' -Gen '2026-11-20T17:31:00Z') -NowUtc $now
 Check ($b.Verdict -eq 'hold') '29 min old with staleAfterMinutes 30 -> still used'
 $b = Get-PlanBudgetVerdict -Text (Bj 'hold' -Gen '2026-11-20T17:00:00Z' -Stale 90) -NowUtc $now
 Check ($b.Verdict -eq 'hold') 'staleAfterMinutes from the file is honoured (60 min old, stale after 90)'
 $b = Get-PlanBudgetVerdict -Text (Bj 'hold' -Gen '2026-11-20T17:20:00Z' -Stale 0) -NowUtc $now
-Check ($b.Verdict -eq 'normal' -and $b.Warn) 'staleAfterMinutes missing/0 -> default 30 (40 min old is stale)'
+Check ($b.Verdict -eq 'no-opus' -and $b.Unknown -and $b.Warn) 'staleAfterMinutes missing/0 -> default 30 (40 min old is stale: unknown, a stale hold is no Opus, not a hold)'
 $b = Get-PlanBudgetVerdict -Text (Bj 'hold' -Gen '2026-11-20T10:50:00-07:00') -NowUtc $now
 Check ($b.Verdict -eq 'hold') 'generatedAt with an offset is converted to UTC'
 $b = Get-PlanBudgetVerdict -Text $null -ReadError 'access denied' -NowUtc $now
-Check ($b.Verdict -eq 'normal' -and $b.Warn -and $b.Reason -match 'unreadable') 'unreadable -> normal + WARN'
+Check ($b.Verdict -eq 'no-opus' -and $b.Unknown -and $b.Warn -and $b.Reason -match 'unreadable') 'unreadable -> unknown = no-opus + WARN'
 $b = Get-PlanBudgetVerdict -Text (Bj 'hold') -NowUtc $now -Ignore
-Check ($b.Verdict -eq 'normal' -and -not $b.Warn -and $b.Reason -match 'IgnoreBudget') '-IgnoreBudget -> normal, no warning, even on hold'
+Check ($b.Verdict -eq 'normal' -and -not $b.Warn -and -not $b.Unknown -and $b.Reason -match 'IgnoreBudget') '-IgnoreBudget -> normal, no warning, even on hold'
+Check (-not (Get-PlanBudgetVerdict -Text (Bj 'normal') -NowUtc $now).Unknown) 'a fresh verdict is not unknown'
 $b = Get-PlanBudgetVerdict -Text (Bj 'hold' -Reasons @('x <!-- innovation-loop --> @vekbui96')) -NowUtc $now
 Check ($b.Reason -notmatch '<!--' -and $b.Reason -notmatch '@') 'reasons are made safe (no markers, no mentions)'
 
@@ -248,7 +249,57 @@ Check (-not (Get-PrecheckDecision -Queue (Qb @() 0) -Mode 'PRODUCT_REVIEW' -Budg
 $p = Get-PrecheckDecision -Queue (Qb @(12) 0) -Mode 'FULL'
 Check ($p.Launch -and -not $p.Hold) 'no budget given -> behaves as before'
 $fo = Get-PlanBudgetVerdict -Text $null -NowUtc $now
-Check ((Get-PrecheckDecision -Queue (Qb @(12) 0) -Mode 'FULL' -Budget $fo).Launch) 'missing file -> normal -> launch as before'
+Check ($fo.Verdict -eq 'no-opus') 'missing file -> unknown = no-opus'
+Check ((Get-PrecheckDecision -Queue (Qb @(12, 13) 0) -Mode 'FULL' -Budget $fo -Deferred @(12)).Launch) 'missing file + a Sonnet build -> launch (the Opus build waits)'
+Check (-not (Get-PrecheckDecision -Queue (Qb @(12) 0) -Mode 'FULL' -Budget $fo -Deferred @(12)).Launch) 'missing file + only an Opus build, no slot -> no launch'
+Check (((Split-BuildableByBudget -Buildable @(12, 13) -LabelsOf $lo -Config $cfg -Verdict $fo.Verdict).Allowed -join ',') -eq '13') 'missing file: the model:opus build is deferred, the small one runs'
+# ---- daily run cap (Ve 2026-12-04: 12 runs a day; soft drain cap 10) ------------------------------------
+Check ($script:RunCapPerDay -eq 12 -and $script:DrainRunCapPerDay -eq 10) 'run caps: 12 runs a day, drains stop at 10'
+$day = [datetime]'2026-12-03T15:00:00'
+$names = @('run-20261203-000501.log', 'run-20261203-235959.log', 'run-20261203-101010.rundata.json', 'run-20261203-101010.summary.md', 'run-cap-202612.log',
+    'run-20261202-235900.log', 'run-20261204-000100.log', 'run-20261203-1010.log', 'watch-202612.log')
+Check ((Get-RunCountForDay -Names $names -Day $day) -eq 2) "run count: only today's run-<yyyyMMdd>-<HHmmss>.log files ($(Get-RunCountForDay -Names $names -Day $day))"
+Check ((Get-RunCountForDay -Names @() -Day $day) -eq 0) 'run count: no logs -> 0'
+$rc = Get-RunCapDecision -RunsToday 11
+Check (-not $rc.Refuse -and $rc.Reason -match 'run 12 of 12') "11 runs today -> the 12th may start ($($rc.Reason))"
+$rc = Get-RunCapDecision -RunsToday 12
+Check ($rc.Refuse -and $rc.Reason -match '12 of 12') "12 runs today -> refused ($($rc.Reason))"
+Check ((Get-RunCapDecision -RunsToday 25).Refuse) '25 runs today -> refused'
+$rc = Get-RunCapDecision -RunsToday 30 -Exempt -ExemptWhy 'selftest'
+Check (-not $rc.Refuse -and $rc.Reason -match 'selftest') 'exempt (selftest, dry run, product review, -IgnoreRunCap) -> never refused'
+Check (-not (Get-RunCapDecision -RunsToday 99 -Cap 0).Refuse) 'cap 0 -> no cap'
+Check ((Get-DrainRunCapReason -RunsToday 9) -eq '') '9 runs ended today -> drains go on'
+$dr = Get-DrainRunCapReason -RunsToday 10
+Check ($dr -match 'drains stop at 10') "10 runs today -> buildCapped ($dr)"
+# the soft cap in drain.json stops the drain (the watcher's and the queue's Get-DrainDecision) for the rest of the day
+$prev = [pscustomobject]@{ schema = 1; runId = '20261203-140000'; endedAt = '2026-12-03T14:30:00'; result = 'OK'; buildable = @(401, 402); head = 401; needsOpus = @(402)
+    progress = 1; rolledBack = $false; needsVe = $false; buildCapped = ''; policyDueAt = ''; mergeDueAt = '2026-12-03T16:00:00Z'
+    history = @([pscustomobject]@{ runId = '20261203-140000'; endedAt = '2026-12-03T14:30:00'; head = 401; progress = 1; result = 'OK'; rolledBack = $false }) }
+$sd = (New-DrainState -RunId '20261203-150000' -EndedAt ([datetime]'2026-12-03T15:30:00') -Buildable @(401) -BuildCapped $dr -Previous $prev | ConvertTo-Json -Depth 5 | ConvertFrom-Json)
+$dd = Get-DrainDecision -Drain $sd -Now ([datetime]'2026-12-03T17:00:00') -Repo 'r'
+Check (-not $dd.Start -and $dd.Reason -match 'daily run cap') "soft cap: no drain later that day ($($dd.Reason))"
+Check ((Get-DrainDecision -Drain $sd -Now ([datetime]'2026-12-04T00:05:00') -Repo 'r').Start) 'soft cap: drains resume the next day'
+# a refused start: the previous drain.json under the new run id, capped until midnight
+$now2 = [datetime]::SpecifyKind([datetime]'2026-12-03T21:10:00', [DateTimeKind]::Local)
+$cd = (New-RunCappedDrainState -Previous $prev -RunId '20261203-211000' -Now $now2 -Reason 'daily run cap: 12 of 12' | ConvertTo-Json -Depth 5 | ConvertFrom-Json)
+Check ($cd.schema -eq 1 -and $cd.runId -eq '20261203-211000' -and $cd.runCapped -match '12 of 12' -and $cd.buildCapped -match '12 of 12' -and $cd.result -eq 'RUN-CAPPED') 'capped drain: new run id, runCapped + buildCapped'
+Check ((@($cd.buildable) -join ',') -eq '401,402' -and (@($cd.needsOpus) -join ',') -eq '402' -and $cd.head -eq 401 -and @($cd.history).Count -eq 1 -and $cd.mergeDueAt -eq '') 'capped drain: buildable, needsOpus and history kept; look window cleared'
+$mid = [datetime]::SpecifyKind([datetime]'2026-12-04T00:00:00', [DateTimeKind]::Local).ToUniversalTime()
+$pdue = [datetime]::Parse("$($cd.policyDueAt)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+Check ($pdue -eq $mid) "capped drain: policyDueAt = next local midnight ($($cd.policyDueAt))"
+Check (-not (Get-DrainDecision -Drain $cd -Now ([datetime]'2026-12-03T23:30:00') -Repo 'r').Start) 'capped drain: no drain before midnight'
+$dd = Get-DrainDecision -Drain $cd -Now ([datetime]'2026-12-04T00:01:00') -Repo 'r'
+Check ($dd.Start -and $dd.Key -eq 'drain:r:20261203-211000') "capped drain: a drain right after midnight ($($dd.Reason))"
+$cd0 = (New-RunCappedDrainState -Previous $null -RunId '20261203-211000' -Now $now2 -Reason 'cap' | ConvertTo-Json -Depth 5 | ConvertFrom-Json)
+Check (@($cd0.buildable).Count -eq 0 -and -not (Get-DrainDecision -Drain $cd0 -Now ([datetime]'2026-12-03T23:00:00') -Repo 'r').Start) 'capped drain, nothing buildable: waits'
+Check ((Get-DrainDecision -Drain $cd0 -Now ([datetime]'2026-12-04T00:01:00') -Repo 'r').Start) 'capped drain, nothing buildable: re-checks after midnight (an approval refused at the cap is built then)'
+$nv = $prev.PSObject.Copy(); $nv.needsVe = $true
+Check (-not (Get-DrainDecision -Drain (New-RunCappedDrainState -Previous $nv -RunId 'x1' -Now $now2 -Reason 'cap' | ConvertTo-Json -Depth 5 | ConvertFrom-Json) -Now ([datetime]'2026-12-04T00:01:00') -Repo 'r').Start) 'capped drain keeps needsVe: still no drain'
+# the run-loop wiring: the cap is checked before the run log is named, and the soft cap feeds buildCapped
+$rl = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'run-loop.ps1'))
+$iCap = $rl.IndexOf('$RunCap = Get-RunCapDecision'); $iLog = $rl.IndexOf('$script:LogFile = Join-Path $script:LoopHome "logs\run-$RunId.log"')
+Check ($iCap -gt 0 -and $iLog -gt $iCap) 'run-loop: the run cap is decided before the run log exists'
+Check ($rl.Contains('Get-DrainRunCapReason -RunsToday') -and $rl.Contains('[switch]$IgnoreRunCap')) 'run-loop: soft cap into drain.json, -IgnoreRunCap exists'
 # ---- design skills (options.designSkills) ----------------------------------------------------------
 Check (-not (Get-LoopOptions $null).designSkills) 'designSkills defaults to off'
 Check ((Get-LoopOptions ('{"options":{"designSkills":true}}' | ConvertFrom-Json)).designSkills) 'designSkills on from sessions.json'

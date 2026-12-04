@@ -64,7 +64,12 @@
   Do not consult the ops hub's plan budget (D:\hub\state\plan-budget.json) this run: for Ve's supervised
   runs. Without it the runner reads the verdict before every session: normal = as always; no-opus = no
   session on an Opus model (Opus builds wait, approved and untouched, for a later run); hold = no session at
-  all (NOTHING-TO-DO, like the precheck). A missing, unreadable, unknown or stale file counts as normal (WARN).
+  all (NOTHING-TO-DO, like the precheck). A missing, unreadable, unknown or stale file is unknown = no Opus (WARN;
+  Ve 2026-12-04, decision 8).
+.PARAMETER IgnoreRunCap
+  Start even when today's daily run cap is reached (gate-rules.ps1 $RunCapPerDay, 12: a start that finds 12 run logs
+  for today exits before writing its own and leaves a run-capped drain.json, so drains resume after midnight). For
+  Ve's supervised runs. Selftests, dry runs and the product review are never refused.
 .PARAMETER BudgetFile
   Where the plan budget is read from (default gate-rules.ps1 $PlanBudgetPath); for dry runs and tests.
 
@@ -99,6 +104,8 @@ param(
     # the ops hub's plan budget (gate-rules.ps1 Get-PlanBudgetVerdict): -IgnoreBudget for supervised runs
     [switch]$IgnoreBudget,
     [string]$BudgetFile = '',
+    # Ve's supervised runs: start even when today's daily run cap (gate-rules.ps1 $RunCapPerDay) is reached
+    [switch]$IgnoreRunCap,
     # with -DryRun only (options.observerPm): really run the Observer and the PM, against a COPY of the product store
     # (logs\run-<id>.store) with every GitHub write refused by the guard; the PM lists what it would open. Costs a
     # session each (counted against the daily caps). The proof run for Phase 2.
@@ -143,6 +150,29 @@ $TimeBudget = Get-RunTimeBudget -Requested $TimeoutMinutes -TaskLimitMinutes $ta
 $TimeoutMinutes = $TimeBudget.Minutes
 $Deadline = $RunStart.AddMinutes($TimeoutMinutes)
 Initialize-LoopDirs
+# ---- daily run cap (gate-rules.ps1 Get-RunCapDecision; Ve 2026-12-04: 12 runs a day) ------------------------------
+# Checked before this run writes its run log, so a refused start is not counted as a run (by the loop or the hub's queue).
+$RunLogNames = @(Get-ChildItem -LiteralPath (Join-Path $script:LoopHome 'logs') -Filter 'run-*.log' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+$capExemptWhy = @(@{ k = $SelfTest; w = 'selftest' }, @{ k = $DryRun; w = 'dry run' }, @{ k = $ProductReview; w = 'product review' }, @{ k = $IgnoreRunCap; w = '-IgnoreRunCap' } | Where-Object { $_.k } | ForEach-Object { $_.w }) -join ', '
+$RunCap = Get-RunCapDecision -RunsToday (Get-RunCountForDay -Names $RunLogNames -Day $RunStart) -Exempt:([bool]$capExemptWhy) -ExemptWhy $capExemptWhy
+if ($RunCap.Refuse) {
+    $script:LogFile = Join-Path $script:LoopHome ("logs\run-cap-{0}.log" -f $RunStart.ToString('yyyyMM'))
+    Write-Log "start $RunId refused: $($RunCap.Reason)"
+    # a live run holds the lock: it writes drain.json itself at its end
+    $lk = @(Get-Content -LiteralPath (Join-Path $script:LoopHome 'lock\run.lock') -ErrorAction SilentlyContinue)
+    $lkPid = 0; if ($lk.Count -ge 1) { [void][int]::TryParse($lk[0], [ref]$lkPid) }
+    $lkLive = ($lkPid -gt 0 -and (Get-Process -Id $lkPid -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'powershell' }))
+    if ($lkLive) { Write-Log "a live run (pid $lkPid) holds the lock; drain.json left to it"; exit 0 }
+    try {
+        $dPath = Join-Path $script:LoopHome 'state\drain.json'
+        $prevD = $null; try { if (Test-Path -LiteralPath $dPath -PathType Leaf) { $prevD = [IO.File]::ReadAllText($dPath) | ConvertFrom-Json } } catch { }
+        $ds = New-RunCappedDrainState -Previous $prevD -RunId $RunId -Now (Get-Date) -Reason $RunCap.Reason
+        [IO.File]::WriteAllText($dPath, ($ds | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+        Write-Log "drain state: run-capped, $(@($ds.buildable).Count) buildable kept; next drain after $($ds.policyDueAt)"
+    } catch { Write-Log "run-capped drain state not written: $_" 'WARN' }
+    Write-Output "LOOP-RESULT RUN-CAPPED $($RunCap.Reason)"
+    exit 0
+}
 $script:LogFile = Join-Path $script:LoopHome "logs\run-$RunId.log"
 # The needs-Ve flag (gate-rules.ps1 Get-NeedsVeBlock): set on an uncertain deploy, cleared only by Ve
 $NeedsVePath = Join-Path $script:LoopHome "state\$($script:NeedsVeFileName)"
@@ -2735,12 +2765,14 @@ try {
                 $dBuilt = @(& $gv 'built' | ForEach-Object { $_ } | Where-Object { $_ })
                 $dRes = & $gv 'res'; $dStatus = 'FAILED'; if ($dRes) { $dStatus = "$($dRes.Status)" } elseif ((& $gv 'exitCode') -eq 0) { $dStatus = 'NOTHING-TO-DO' }
                 $dCap = ''; $dc = Get-DailyCap 'build'; if (-not $dc.Allowed) { $dCap = $dc.Reason }
+                # the soft daily run cap: no more watcher drains today once this many runs started (gate-rules.ps1 Get-DrainRunCapReason)
+                if (-not $dCap) { $dEnd = Get-Date; $dCap = Get-DrainRunCapReason -RunsToday (Get-RunCountForDay -Names @(Get-ChildItem -LiteralPath (Join-Path $script:LoopHome 'logs') -Filter 'run-*.log' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -Day $dEnd) }
                 $dDue = Get-ViaPolicyNextDue
                 $dMerge = Get-NextMergeDue -Parked @(Read-ParkedMerges)
                 $ds = New-DrainState -RunId $RunId -Result $dStatus -Buildable $db -NeedsOpus $dOpus -PolicyDueAt $dDue -MergeDueAt $dMerge -Progress @($dBuilt | Where-Object { $_.Outcome -eq 'deployed' }).Count `
                     -RolledBack (@($dBuilt | Where-Object { $_.Outcome -eq 'rolled-back' }).Count -gt 0) -NeedsVe (@($problems | Where-Object { "$_" -match 'UNCERTAIN' }).Count -gt 0) -BuildCapped $dCap -Previous $prevD
                 [IO.File]::WriteAllText($dPath, ($ds | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
-                Write-Log "drain state: $(@($db).Count) buildable after this run [$(@($db | ForEach-Object { "#$_" }) -join ' ')], $(@($dOpus).Count) need Opus, progress $($ds.progress)$(if ($dDue) { "; next via-policy veto window ends $(Format-ViaPolicyTime $dDue)" })$(if ($dMerge) { "; next parked merge due $(Format-ViaPolicyTime $dMerge)" })"
+                Write-Log "drain state: $(@($db).Count) buildable after this run [$(@($db | ForEach-Object { "#$_" }) -join ' ')], $(@($dOpus).Count) need Opus, progress $($ds.progress)$(if ($dDue) { "; next via-policy veto window ends $(Format-ViaPolicyTime $dDue)" })$(if ($dMerge) { "; next parked merge due $(Format-ViaPolicyTime $dMerge)" })$(if ($dCap) { "; no drain today: $dCap" })"
             }
         } catch { Write-Log "drain state not written: $_" 'WARN' }
     }
