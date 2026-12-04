@@ -374,6 +374,22 @@ test.describe("want list", () => {
 });
 
 test.describe("want list @visual", () => {
+  test("outside Shopping view with a rarity only a wanted card has", async ({ page }) => {
+    await seedWantList(page);
+    await seedChased(page);
+    await page.addInitScript(([key, value]) => localStorage.setItem(key as string, value as string), [
+      "cardlens:v1:want-filters",
+      JSON.stringify({ setId: null, rarities: ["Rare Holo VMAX"], sort: "set" }),
+    ] as const);
+    await openV2(page, "/wantlist");
+    const main = page.getByRole("main");
+    await expect(page.getByTestId("want-singles")).toHaveText("plus 1 wanted card · $12.50");
+    await expect(page.getByTestId("want-headline")).not.toHaveText("Counting what is missing…");
+    await expect(main).not.toContainText("still loading");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-single-rarity.png", { fullPage: true });
+  });
+
   test("missing cards across started sets", async ({ page }) => {
     await seedWantList(page);
     await openV2(page, "/wantlist");
