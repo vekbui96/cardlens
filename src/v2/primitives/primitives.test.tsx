@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -303,6 +304,14 @@ describe("Chip", () => {
     expect(chip).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(chip);
     expect(onPress).toHaveBeenCalledOnce();
+  });
+
+  it("styles the pressed state, so a selected chip is visible", () => {
+    // jsdom does not apply CSS modules; the rendered colours are checked in e2e.
+    const css = readFileSync("src/v2/primitives/primitives.module.css", "utf8");
+    const rule = /\.chipButton\[aria-pressed="true"\]\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toContain("border-color: var(--v2-accent);");
+    expect(rule).toContain("background: var(--v2-accent-dim);");
   });
 
   it("is plain text when it is only a label", () => {
