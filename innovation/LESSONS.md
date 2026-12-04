@@ -19,6 +19,7 @@ protected, so Ve merges it.
 
 ## Lessons
 
+- 2026-12-04 [deploy] A via-policy build is refused at merge while main has server commits the live server lacks: compare LIVE_SERVER_HEAD with main under server/ before building.
 - 2026-12-04 [deploy] If main has a protected server commit the live server lacks, merge-pr refuses every loop merge: compare LIVE_SERVER_HEAD with main first and skip until it is deployed by hand.
 - 2026-12-03 [deploy] A hand-merged fix to a protected server path blocks every later loop merge (gap-refused) until the server is deployed by hand: deploy it right after merging.
 - 2026-12-03 [ci] GitHub can create a PR's CI run 10 minutes or more late: on a ci-infra retry, check gh run list for the existing head before pushing anything.
