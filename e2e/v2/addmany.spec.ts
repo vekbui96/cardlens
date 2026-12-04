@@ -133,6 +133,8 @@ test.describe("add many cards @visual", () => {
       .setInputFiles({ name: "owned.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
     await expect(page.getByTestId("addmany-matched")).toContainText("Charizard ex");
     await expect(page.getByTestId("addmany-not-recognised")).toContainText("Weird Foil");
+    // Two printings of one card are not a repeat.
+    await expect(page.getByTestId("addmany-summary")).not.toContainText("more than once");
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);
     await settle(page);
