@@ -412,8 +412,9 @@ every 15 min) and logs `budget: ...`:
   proposals and the review still run.
 - `hold`: no session at all; the run exits 0 like the precheck, with `LOOP-RESULT: NOTHING-TO-DO plan budget
 hold (no claude session)`.
-- Missing, unreadable, schema not 1, unknown verdict, or older than its `staleAfterMinutes`: treated as
-  `normal` with a WARN (fail open: the hub is optional, the plan's own limits are the backstop).
+- Missing, unreadable, schema not 1, unknown verdict, or older than its `staleAfterMinutes`: `unknown`, which
+  means no Opus (treated as `no-opus`, with a WARN; a stale `hold` too). Ve 2026-12-04, ops consolidation decision 8:
+  one stale rule for all automation, the hub's queue reads it the same way. Before that it failed open to `normal`.
 - `run-loop.ps1 -IgnoreBudget` skips it for a supervised run (`-BudgetFile <path>` reads another file, for
   dry runs). The rules are `Get-PlanBudgetVerdict` / `Split-BuildableByBudget` in `gate-rules.ps1`, tested in
   `test-gate-rules.ps1`. The approval watcher reads the verdict only for its queue drain (below): no drain run
@@ -429,6 +430,17 @@ last run ended 15+ minutes ago. Never under `hold`, nor `no-opus` when every bui
 a run that stopped on an uncertain deploy (nor while the needs-Ve flag is set, see "Needs Ve: an uncertain deploy"); after a rollback, or when the last 2 runs had the same queue head and
 deployed nothing, it backs off 2 hours. At most one drain run per finished run. Rule: `Get-DrainDecision` in
 `gate-rules.ps1` (the watcher keeps a literal copy, checked by `test-queue-rules.ps1`).
+
+**Daily run cap: 12 runs a day.** (Ve 2026-12-04, ops consolidation decision 2; 12-03 started 25, mostly drains
+about every 40 min.) A start that finds 12 `run-<yyyyMMdd>-<HHmmss>.log` files for today exits before writing its
+own run log (log line in `logs\run-cap-<yyyyMM>.log`, `LOOP-RESULT RUN-CAPPED`) and leaves a run-capped
+`drain.json` (the previous one under its run id, `buildCapped` and `runCapped` set, `policyDueAt` = the next
+midnight): no drain until midnight, then one drain re-checks the queue, so an approval refused at the cap is built
+right after midnight. A FULL run that ends with 10 or more run logs for today marks `buildCapped` (`no drain today:
+daily run cap ...`), so drains stop at 10 and the last 2 starts are kept for approvals, requests and the daily run.
+Selftests, dry runs, the product review and `run-loop.ps1 -IgnoreRunCap` are never refused. The constants are
+`RunCapPerDay` / `DrainRunCapPerDay` in `gate-rules.ps1`; the ops hub's dispatcher reads `RunCapPerDay` from that
+file and counts the same log files, so the queue holds the same cap.
 
 **Failed builds: one automatic retry, and never silent.** Every failure comment carries a hidden failure
 marker with a class (LOOP.md section 3, "Failure classes"). When the cause was outside the change (CI

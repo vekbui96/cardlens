@@ -101,7 +101,7 @@ $script:AllProposals = $null # every loop:proposal issue, open and closed (spec 
 
 # Ve's standing approval policy (innovation/AUTONOMY.json, read from THIS checkout, never the clone) and the runner's
 # notice records (<LOOP_HOME>\state\via-policy.json, written only by run-loop.ps1). An unreadable state file turns the
-# policy off for this check (fail closed). The plan budget fails open to normal (its own rule); hold stops approvals.
+# policy off for this check (fail closed). A stale or missing plan budget is unknown = no-opus (decision 8); only a fresh hold stops approvals.
 $script:Policy = Read-AutonomyPolicy -Path (Join-Path $PSScriptRoot $script:AutonomyFileName)
 $script:PolicyState = Read-ViaPolicyState -Path (Join-Path $script:LoopHome "state\$($script:ViaPolicyStateName)")
 if ($script:Policy.Enabled -and -not $script:PolicyState.Ok) {
