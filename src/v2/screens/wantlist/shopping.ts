@@ -57,6 +57,19 @@ export function withSingleRarities(
   return [...seen];
 }
 
+/**
+ * The `picked` rarities that a single wanted card has and no set card does
+ * (`setRarities`). Only Shopping view filters the singles among the set cards,
+ * so outside it these would empty every set list.
+ */
+export function singleOnlyRarities(
+  picked: readonly string[],
+  setRarities: readonly string[],
+  singles: readonly ShoppingEntry[],
+): string[] {
+  return picked.filter((r) => !setRarities.includes(r) && singles.some((e) => e.rarity === r));
+}
+
 export interface ShoppingList {
   /** Most expensive first. */
   priced: ShoppingEntry[];

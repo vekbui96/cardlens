@@ -12,6 +12,7 @@ import { ShoppingView } from "./ShoppingView.tsx";
 import {
   buildShopping,
   filterSingles,
+  singleOnlyRarities,
   wantedLine,
   withSingleRarities,
   withSingleSets,
@@ -150,25 +151,32 @@ export function WantListScreen() {
   // Only Shopping view lists single wanted cards among the filtered ones, so only there can their set be picked.
   const singleSetPicked = shopping && loadedSingles.some((e) => setIdFromCardId(e.cardId) === stored.setId);
   // A remembered set that is not offered is not a filter: it would hide everything.
-  const filters = useMemo<WantFilters>(
-    () =>
-      stored.setId !== null &&
-      started.length > 0 &&
-      !singleSetPicked &&
-      !started.some((s) => s.setId === stored.setId)
-        ? { ...stored, setId: null }
-        : stored,
-    [stored, started, singleSetPicked],
-  );
-  const filtering = isFiltering(filters);
+  const setId =
+    stored.setId !== null &&
+    started.length > 0 &&
+    !singleSetPicked &&
+    !started.some((s) => s.setId === stored.setId)
+      ? null
+      : stored.setId;
   const setOptions = shopping ? withSingleSets(started, loadedSingles) : started;
 
   const readyWants = started.map((s) => states[s.setId]?.want);
   const setRarities = wantRarities(
-    started
-      .filter((s) => filters.setId === null || s.setId === filters.setId)
-      .map((s) => states[s.setId]?.want),
+    started.filter((s) => setId === null || s.setId === setId).map((s) => states[s.setId]?.want),
   );
+  // Outside Shopping view a rarity only singles have is not a filter either. It stays stored.
+  const ignored =
+    shopping || started.length === 0 ? [] : singleOnlyRarities(stored.rarities, setRarities, loadedSingles);
+  const ignoredKey = JSON.stringify(ignored);
+  // Memoised on the ignored names, not the array: the set sections are memoised on `filters`.
+  const filters = useMemo<WantFilters>(() => {
+    const skip = JSON.parse(ignoredKey) as string[];
+    if (setId === stored.setId && skip.length === 0) return stored;
+    return { ...stored, setId, rarities: stored.rarities.filter((r) => !skip.includes(r)) };
+  }, [stored, setId, ignoredKey]);
+  const filtering = isFiltering(filters);
+  /** A change made on screen, on top of every stored rarity, the ignored ones too. */
+  const change = (patch: Partial<WantFilters>) => update({ ...filters, rarities: stored.rarities, ...patch });
   const present = shopping ? withSingleRarities(setRarities, loadedSingles, filters.setId) : setRarities;
   const rarities = [...present, ...filters.rarities.filter((r) => !present.includes(r))];
 
@@ -336,7 +344,7 @@ export function WantListScreen() {
               className={styles.select}
               data-filter-options={shopping ? "with-singles" : "sets"}
               value={filters.setId ?? ""}
-              onChange={(e) => update({ ...filters, setId: e.target.value || null })}
+              onChange={(e) => change({ setId: e.target.value || null })}
             >
               <option value="">All sets</option>
               {setOptions.map((s) => (
@@ -347,7 +355,12 @@ export function WantListScreen() {
             </select>
           </label>
           {rarities.length > 0 ? (
-            <div role="group" aria-label="Rarity" className={styles.chips}>
+            <div
+              role="group"
+              aria-label="Rarity"
+              className={styles.chips}
+              data-ignored-rarities={ignored.length || undefined}
+            >
               {rarities.map((rarity) => {
                 const on = filters.rarities.includes(rarity);
                 return (
@@ -356,11 +369,10 @@ export function WantListScreen() {
                     tone={on ? "accent" : "default"}
                     pressed={on}
                     onPress={() =>
-                      update({
-                        ...filters,
+                      change({
                         rarities: on
-                          ? filters.rarities.filter((r) => r !== rarity)
-                          : [...filters.rarities, rarity],
+                          ? stored.rarities.filter((r) => r !== rarity)
+                          : [...stored.rarities, rarity],
                       })
                     }
                   >
@@ -378,13 +390,14 @@ export function WantListScreen() {
                     key={sort}
                     tone={filters.sort === sort ? "accent" : "default"}
                     pressed={filters.sort === sort}
-                    onPress={() => update({ ...filters, sort })}
+                    onPress={() => change({ sort })}
                   >
                     {WANT_SORT_LABELS[sort]}
                   </Chip>
                 ))}
             {filtering ? (
-              <Chip onPress={() => update({ ...filters, setId: null, rarities: [] })}>Clear filters</Chip>
+              // Clears what is on screen; an ignored rarity is not, so it is kept.
+              <Chip onPress={() => change({ setId: null, rarities: ignored })}>Clear filters</Chip>
             ) : null}
             {shopping ? null : (
               <CopyWantList sections={copySections} notLoaded={failed} ready={loading === 0} />
