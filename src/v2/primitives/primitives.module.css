@@ -455,6 +455,13 @@
   font-weight: var(--v2-fw-medium);
 }
 
+/* A toggle that is on has to look on: `aria-pressed` alone is invisible. */
+.chipButton[aria-pressed="true"] {
+  border-color: var(--v2-accent);
+  background: var(--v2-accent-dim);
+  color: var(--v2-fg);
+}
+
 .chipButton:disabled {
   cursor: not-allowed;
   opacity: 0.5;

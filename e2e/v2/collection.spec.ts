@@ -339,6 +339,26 @@ test.describe("everything owned", () => {
     await expect(rows).toHaveCount(24);
   });
 
+  test("the selected set sort looks selected, and the look follows a tap", async ({ page }) => {
+    await openV2(page, "/collection");
+
+    const chips = page.getByTestId("sort-chips").getByRole("button");
+    const look = (index: number) =>
+      chips.nth(index).evaluate((el) => {
+        const s = getComputedStyle(el);
+        return `${s.borderTopColor} ${s.backgroundColor}`;
+      });
+    const selected = "rgb(76, 194, 255) rgb(29, 58, 77)";
+
+    await expect(chips.nth(0)).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => look(0)).toBe(selected);
+    expect(await look(1)).not.toBe(selected);
+
+    await chips.nth(1).click();
+    await expect.poll(() => look(1)).toBe(selected);
+    await expect.poll(() => look(0)).not.toBe(selected);
+  });
+
   test("an empty collection offers the action that fixes it", async ({ page }) => {
     // Overrides the seeding above: nothing owned at all.
     await page.addInitScript((key) => localStorage.setItem(key, "[]"), COLLECTION_KEY);
