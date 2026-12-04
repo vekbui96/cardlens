@@ -80,9 +80,13 @@ function ChasedRowCard({ row, total, partial }: { row: ChasedRow; total: number;
         )}
         <p className={styles.meta}>
           {ready
-            ? ready.missing === 0
-              ? "Complete"
-              : [`To finish: ${wantSetLine(ready)}`, share].filter(Boolean).join(" · ")
+            ? [
+                ready.target === "base" ? "Base set" : "Every card",
+                ready.missing === 0 ? "Complete" : `To finish: ${wantSetLine(ready)}`,
+                ready.missing === 0 ? null : share,
+              ]
+                .filter(Boolean)
+                .join(" · ")
             : PENDING[kind === "ready" ? "unknown" : kind]}
         </p>
       </Stack>

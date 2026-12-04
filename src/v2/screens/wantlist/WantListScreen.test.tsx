@@ -12,10 +12,13 @@ const library = {
 const sets = [
   { id: "sv1", name: "Started Set" },
   { id: "sv2", name: "Chased Set" },
+  // Only listed when a test chases it: one base card and one secret rare.
+  { id: "sv3", name: "Secret Set", total: 2, printedTotal: 1 },
 ];
 const printings: Record<string, ReturnType<typeof buildPrintingIndex>> = {
   sv1: buildPrintingIndex({ "1": [{ type: "normal", price: 1 }], "2": [{ type: "normal", price: 10 }] }),
   sv2: buildPrintingIndex({ "1": [{ type: "normal", price: 30 }], "2": [{ type: "normal" }] }),
+  sv3: buildPrintingIndex({ "1": [{ type: "normal", price: 5 }], "2": [{ type: "holo", price: 40 }] }),
   sv9: buildPrintingIndex({
     "7": [
       { type: "holo", price: 45 },
@@ -131,6 +134,27 @@ describe("WantListScreen goals", () => {
       "To finish: 3 cards missing across 2 sets, 2 priced, about $40.00, 1 unpriced",
     );
     expect(screen.queryByText(/Chase a set to keep it/)).toBeNull();
+  });
+
+  it("counts only the base run for a base-set chase, and every card for the other target", () => {
+    writeGoals({ ...chaseSet(EMPTY_GOALS, "sv3"), cards: ["sv3-2"] });
+    wantedCards["sv3-2"] = { name: "Secret Single", setName: "Secret Set", collectorNumber: "2" };
+    const base = render(<WantListScreen />);
+    const row = () => screen.getByRole("link", { name: /Secret Set.*To finish/ });
+    expect(row()).toHaveTextContent("0 of 1 cards");
+    expect(row()).toHaveTextContent("Base set · To finish: 1 missing, about $5.00");
+    // The wanted secret rare is outside the chase, so it stays a single wanted card.
+    expect(screen.getByTestId("want-singles")).toHaveTextContent("1 wanted card");
+    fireEvent.click(screen.getByRole("button", { name: "Shopping view" }));
+    expect(screen.getByRole("checkbox", { name: /Secret Single/ })).toBeTruthy();
+    base.unmount();
+    resetShoppingMemory();
+
+    writeGoals(chaseSet(EMPTY_GOALS, "sv3", "every"));
+    render(<WantListScreen />);
+    expect(row()).toHaveTextContent("0 of 2 cards");
+    expect(row()).toHaveTextContent("Every card · To finish: 2 missing, about $45.00");
+    delete wantedCards["sv3-2"];
   });
 
   it("lists wanted cards from unowned sets with a price or Unpriced, leaving owned ones out", () => {

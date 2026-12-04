@@ -95,6 +95,38 @@ async function seedFailures(page: Page): Promise<void> {
   await page.route("https://api.tcgdex.net/**", (route) => route.abort());
 }
 
+/**
+ * Obsidian Flames (197 base of 230) chased as a base-set goal: #150 is a missing
+ * base card, #201 and #223 are secret rares. Goals are seeded only when absent,
+ * so a choice made in the test survives its reloads.
+ */
+async function seedBaseChase(page: Page): Promise<void> {
+  await seedWantList(page);
+  await page.addInitScript(
+    ([key, goals]) => {
+      if (!localStorage.getItem(key as string)) localStorage.setItem(key as string, goals as string);
+    },
+    [GOALS_KEY, JSON.stringify({ v: 1, sets: [{ setId: "sv3", scope: "base" }], cards: [] })] as const,
+  );
+  await page.route("**/api/printings/sv3*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        tcgdexSetId: "sv3",
+        byNumber: {
+          "125": [{ type: "holo", price: 8.11 }],
+          "150": [{ type: "normal", price: 3 }],
+          "201": [{ type: "normal" }],
+          "223": [{ type: "holo", price: 58.42 }],
+        },
+      }),
+    }),
+  );
+}
+
+const SV3_ROUTE = "/set/sv3/Obsidian%20Flames";
+
 const HEADLINE = "To finish: 3 cards missing across 2 sets, 2 priced, about $358.42, 1 unpriced";
 
 test.describe("want list", () => {
@@ -278,6 +310,28 @@ test.describe("want list", () => {
     await expect(charizard).toBeChecked();
   });
 
+  test("a chase target chosen on the set screen is what the Want list counts", async ({ page }) => {
+    await seedBaseChase(page);
+    await openV2(page, "/wantlist");
+    const row = page.getByRole("link", { name: /Obsidian Flames.*To finish/ });
+    await expect(row).toContainText("1 of 2 cards");
+    await expect(row).toContainText("Base set · To finish: 1 missing, about $3.00");
+
+    await page.goto(`/?v=2#${SV3_ROUTE}`);
+    const base = page.getByRole("button", { name: "Base set" });
+    const every = page.getByRole("button", { name: "Every card" });
+    await expect(base).toHaveAttribute("aria-pressed", "true");
+    expect((await every.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await every.click();
+    await expect(every).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await expect(every).toHaveAttribute("aria-pressed", "true");
+
+    await page.goto("/?v=2#/wantlist");
+    await expect(row).toContainText("1 of 4 cards");
+    await expect(row).toContainText("Every card · To finish: 3 missing, about $61.42, 1 unpriced");
+  });
+
   test("a row opens the card", async ({ page }) => {
     await seedWantList(page);
     await openV2(page, "/wantlist");
@@ -419,6 +473,26 @@ test.describe("want list @visual", () => {
     await page.evaluate(() => window.scrollTo(0, 0));
     await stabiliseForSnapshot(page);
     await expect(page).toHaveScreenshot("wantlist-shopping-return.png", { fullPage: true });
+  });
+
+  test("the set screen of a chased set with a base run", async ({ page }) => {
+    await seedBaseChase(page);
+    await openV2(page, SV3_ROUTE);
+    await expect(page.getByRole("button", { name: "Chasing this set" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("set-chase-scope.png");
+  });
+
+  test("a set chased as its base set", async ({ page }) => {
+    await seedBaseChase(page);
+    await openV2(page, "/wantlist");
+    await expect(page.getByTestId("want-headline")).toHaveText(
+      "To finish: 2 cards missing across 2 sets, 2 priced, about $303.00",
+    );
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-base-chase.png", { fullPage: true });
   });
 
   test("a chased set with no owned cards", async ({ page }) => {

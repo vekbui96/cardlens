@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLibrary } from "../../../app/LibraryProvider.tsx";
 import { useSets } from "../../../hooks/useSets.ts";
 import { printingsCache } from "../../../storage/caches.ts";
-import { isChasing, readGoals } from "../../../storage/goals.ts";
+import type { SetSizes } from "../../../models/setCompletion.ts";
+import { chaseScope, isChasing, readGoals } from "../../../storage/goals.ts";
 import { setIdFromCardId } from "../../../utils/cardId.ts";
 import { Chip, ErrorNotice, Panel, Stack, failedOrRetrying } from "../../primitives/index.ts";
 import { ChasedSets } from "./ChasedSets.tsx";
@@ -37,6 +38,8 @@ interface StartedSet {
   setId: string;
   setName: string;
   ownedNumbers: readonly string[] | null;
+  /** Set only for a base-set chase; the set object itself, so a section's memo stays put. */
+  baseSizes?: SetSizes;
 }
 
 interface SectionState {
@@ -92,6 +95,7 @@ export function WantListScreen() {
           setName: set.name,
           // Home's rule: numbers that do not add up to the cards held are not used.
           ownedNumbers: count === 0 ? NONE_OWNED : owned && owned.length === count ? owned : null,
+          ...(chaseScope(goals, set.id) === "base" ? { baseSizes: set } : {}),
         };
       });
   }, [sets, goals, ownedCountsBySet, ownedNumbersBySet]);
@@ -426,6 +430,7 @@ export function WantListScreen() {
                 setId={set.setId}
                 setName={set.setName}
                 ownedNumbers={set.ownedNumbers}
+                baseSizes={set.baseSizes}
                 filters={filters}
                 onState={onState}
                 onRetryReady={onRetryReady}
