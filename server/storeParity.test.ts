@@ -326,6 +326,49 @@ describe("sqlite storage", () => {
     expect(writer.since(0).map((r) => r.cardId)).toEqual(["sv1-1", "sv1-2"]);
   });
 
+  it("a commit that lands while the reader is loading is not marked as seen (#416)", () => {
+    // The public process reloads when `data_version` moved. If the owner commits after the
+    // reader's SELECT but before it reads `data_version`, that commit must still count as
+    // unseen; otherwise the reader keeps its old rows until the next owner write (CI caught a
+    // trade link serving 35 of 40 rows).
+    const w = openStoreDb(join(dir, "cardlens.db"), { create: true });
+    const r = openStoreDb(join(dir, "cardlens.db"), { create: true });
+    handles.push(w, r);
+    if (!w.ok || !r.ok) throw new Error("open failed");
+    const writer = sqliteTableStorage(w, collectionTable);
+    writer.load();
+    writer.save([row("sv1-1")]);
+
+    let commitDuringLoad = false;
+    const realPrepare = r.db.prepare.bind(r.db);
+    const racing = {
+      ...r,
+      db: new Proxy(r.db, {
+        get(target, prop) {
+          if (prop !== "prepare") return Reflect.get(target, prop, target) as unknown;
+          return (sql: string) => {
+            const stmt = realPrepare(sql);
+            if (!sql.startsWith("SELECT key, seq, doc")) return stmt;
+            return {
+              all: () => {
+                const rows = stmt.all();
+                if (commitDuringLoad) {
+                  commitDuringLoad = false;
+                  writer.save([row("sv1-1"), row("sv1-2")]);
+                }
+                return rows;
+              },
+            };
+          };
+        },
+      }),
+    } as StoreDb;
+    commitDuringLoad = true;
+    const reader = new CollectionStore(sqliteTableStorage(racing, collectionTable)); // loads now
+    expect(commitDuringLoad).toBe(false);
+    expect(reader.all().map((x) => x.cardId)).toEqual(["sv1-1", "sv1-2"]);
+  });
+
   it("writes nothing when a save fails part-way", () => {
     const h = openStoreDb(join(dir, "cardlens.db"), { create: true });
     handles.push(h);
