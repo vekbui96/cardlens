@@ -2392,6 +2392,7 @@ try {
                         $pc = @(Get-GhJson @('api', "repos/$($script:Repo)/issues/$($pk.pr)/comments?per_page=100") | ForEach-Object { $_ } | Where-Object { $_ })
                         $hc = Find-HoldComment -Comments $pc -Owner $script:Owner -Marker $script:Marker -Since $pk.parkedAt
                         if ($hc) { $held = $true; $hw = "Ve commented /hold on PR #$($pk.pr) during the look window (comment $($hc.id))" }
+                        elseif (@(Get-IssueLabelNames $p) -contains $script:HoldLabel) { $held = $true; $hw = "Ve put $($script:HoldLabel) on PR #$($pk.pr) during the look window" }
                     } catch { $held = $true; $hw = "cannot read PR #$($pk.pr)'s comments to check for a /hold (fail closed: not merged): $_" }
                 }
             }

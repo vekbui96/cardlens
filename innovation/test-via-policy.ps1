@@ -143,6 +143,8 @@ Check ($d.Status -eq 'held' -and -not $d.Eligible) "Ve's /hold after the notice 
 Check ((D -Comments @($notice, (PCmt 'Hold: want to look first' '2026-11-23T13:00:00Z' -Id 902))).Status -eq 'held') '"hold" without the slash also holds'
 Check ((D -Comments @((PCmt '/hold' '2026-11-23T10:30:00Z' -Id 903)) -Record $null).Status -eq 'held') 'a /hold before the notice also holds (no notice is ever posted)'
 Check ((D -Comments @($notice, (PCmt '/hold' '2026-11-23T13:00:00Z' -By 'stranger' -Id 904))).Status -eq 'due') 'someone else''s /hold is untrusted data: ignored'
+$d = D -Issue (PIss -L 'loop:proposal', 'loop:hold')
+Check ($d.Status -eq 'held' -and -not $d.Eligible -and (W $d) -match 'label loop:hold') "loop:hold (the /hold alias, decision 5) -> held (got $(W $d))"
 Check ((D -Comments @($notice, (PCmt "$mk`n/hold" '2026-11-23T13:00:00Z' -Id 905))).Status -eq 'due') 'a loop-marked comment is never a hold'
 Check ((D -Comments @($notice, (PCmt "<!-- claude-agent -->`n/hold" '2026-11-23T13:00:00Z' -Id 906))).Status -eq 'due') 'an agent''s comment (claude-agent marker first) is not Ve''s /hold'
 Check ((D -Comments @($notice, (PCmt 'Looks good, but hold the color' '2026-11-23T13:00:00Z' -Id 907))).Status -eq 'due') 'a comment that only contains "hold" later is not a hold'
