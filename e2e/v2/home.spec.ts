@@ -268,6 +268,32 @@ test.describe("home @visual", () => {
     await expect(page).toHaveScreenshot("home-empty-offline.png", { fullPage: true });
   });
 
+  test("empty first-run state, a server data file unavailable", async ({ page }) => {
+    // A connected device against a server that cannot read one of its data
+    // files: it answers 503 `store_unavailable`, which is not "sync switched off".
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        "cardlens:v1:sync-settings",
+        JSON.stringify({ token: "store-down-visual", lastPushedAt: 0, lastPulledAt: 0, lastSyncAt: 0 }),
+      );
+    });
+    for (const pattern of ["**/api/collection**", "**/api/binders**"]) {
+      await page.route(pattern, (route) =>
+        route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "store_unavailable", unavailable: ["collection"] }),
+        }),
+      );
+    }
+    await page.route("**/api/metrics**", (route) => route.abort());
+    await openV2(page, "/", { seed: "empty" });
+    await expect(page.getByRole("main")).toContainText(/Sync: (off on server|server data unavailable)/);
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("home-empty-store-down.png", { fullPage: true });
+  });
+
   test("movers: owned cards with Cardmarket averages", async ({ page }) => {
     await seedMovers(page);
     await openV2(page, "/");
