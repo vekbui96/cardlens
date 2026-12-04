@@ -12,7 +12,9 @@ import {
   cx,
 } from "../../primitives/index.ts";
 import { useLibrary } from "../../../app/LibraryProvider.tsx";
+import { useSets } from "../../../hooks/useSets.ts";
 import { useSetView } from "../../../hooks/useSetView.ts";
+import { baseRunOf } from "../wantlist/wantList.ts";
 import { RARITY_FILTERS } from "../../../features/results/rarityFilters.ts";
 import { BINDER_PAGE_SIZE } from "../../../models/binder.ts";
 import { ChaseSetToggle } from "./ChaseSetToggle.tsx";
@@ -73,6 +75,9 @@ export function SetCardsScreen({ setId, setName }: { setId: string; setName: str
   const view = useSetView(setId, setName, { rarities: rarity.rarities, wantPrintings: true });
 
   const { cards, finishesFor, priceFor } = view;
+  // The Want list's own rule, so a target is offered only where it changes what is counted.
+  const sizes = useSets().data?.find((s) => s.id === setId);
+  const hasBaseRun = baseRunOf(sizes, view.printings) !== undefined;
 
   const slots = useMemo(
     () => buildSlots(cards, { finishesFor, ownedFinishes, excludedFinishes }),
@@ -146,7 +151,7 @@ export function SetCardsScreen({ setId, setName }: { setId: string; setName: str
         <FinishLine slots={slots} priceFor={priceFor} settled={settled} />
 
         <Row gap={2} wrap>
-          <ChaseSetToggle setId={setId} />
+          <ChaseSetToggle setId={setId} hasBaseRun={hasBaseRun} />
         </Row>
 
         <Notices

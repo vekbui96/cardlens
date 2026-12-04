@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Printing } from "../../../integrations/tcgdex/client.ts";
 import { buildPrintingIndex } from "../../../models/printingIndex.ts";
 import { homeFinishParts } from "../home/finishLine.ts";
-import { sumWant, wantForSet, wantHeadline, wantSetLine } from "./wantList.ts";
+import { baseRunOf, sumWant, wantForSet, wantHeadline, wantSetLine } from "./wantList.ts";
 
 const sv1: Record<string, Printing[]> = {
   "1": [{ type: "normal", price: 1 }],
@@ -21,6 +21,41 @@ const sv2: Record<string, Printing[]> = {
 
 const want = (owned: string[], raw: Record<string, Printing[]> | null) =>
   wantForSet(owned, buildPrintingIndex(raw));
+
+describe("wantForSet with a base-set goal", () => {
+  const raw: Record<string, Printing[]> = {
+    "001": [{ type: "normal", price: 1 }],
+    "2": [{ type: "normal", price: 4 }],
+    "3": [{ type: "holo", price: 50 }],
+    TG01: [{ type: "holo", price: 20 }],
+  };
+  const index = buildPrintingIndex(raw);
+
+  it("leaves secret and non-numeric numbers out of missing, total and size", () => {
+    const set = wantForSet(["1", "3"], index, 2);
+    expect(set?.cards.map((c) => c.collectorNumber)).toEqual(["2"]);
+    expect(set).toMatchObject({ missing: 1, priced: 1, total: 4, size: 2, target: "base" });
+  });
+
+  it("counts every number when there is no base run to target", () => {
+    expect(wantForSet([], index)).toMatchObject({ missing: 4, size: 4, target: "every" });
+  });
+
+  it("counts every number when the set has no base number at all", () => {
+    const promo = buildPrintingIndex({ XY01: [{ type: "holo", price: 2 }] });
+    expect(wantForSet([], promo, 200)).toMatchObject({ missing: 1, size: 1, target: "every" });
+  });
+
+  it("finds a base run only where the set has secrets and a base number", () => {
+    expect(baseRunOf({ total: 4, printedTotal: 2 }, index)).toBe(2);
+    expect(baseRunOf({ total: 4, printedTotal: 4 }, index)).toBeUndefined();
+    expect(baseRunOf({ total: 4 }, index)).toBeUndefined();
+    expect(baseRunOf({ total: 4, printedTotal: 2 }, null)).toBeUndefined();
+    expect(baseRunOf(undefined, index)).toBeUndefined();
+    const promo = buildPrintingIndex({ XY01: [{ type: "holo" }] });
+    expect(baseRunOf({ total: 210, printedTotal: 200 }, promo)).toBeUndefined();
+  });
+});
 
 describe("wantForSet", () => {
   it("lists a partial set's missing cards at their cheapest printing, unpriced ones apart", () => {

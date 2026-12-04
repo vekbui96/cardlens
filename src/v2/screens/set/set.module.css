@@ -107,6 +107,12 @@
   flex-basis: 100%;
 }
 
+/* "Base set" / "Every card": the two wrap together, beside the chase chip. */
+.targets {
+  display: flex;
+  gap: var(--v2-space-2);
+}
+
 .summary {
   font-size: var(--v2-fs-small);
   color: var(--v2-fg-muted);

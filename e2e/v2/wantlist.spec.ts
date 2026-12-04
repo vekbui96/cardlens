@@ -127,7 +127,7 @@ async function seedBaseChase(page: Page): Promise<void> {
 
 const SV3_ROUTE = "/set/sv3/Obsidian%20Flames";
 
-const HEADLINE ="To finish: 3 cards missing across 2 sets, 2 priced, about $358.42, 1 unpriced";
+const HEADLINE = "To finish: 3 cards missing across 2 sets, 2 priced, about $358.42, 1 unpriced";
 
 test.describe("want list", () => {
   test("opens from Home's progress panel", async ({ page }) => {
@@ -310,6 +310,28 @@ test.describe("want list", () => {
     await expect(charizard).toBeChecked();
   });
 
+  test("a chase target chosen on the set screen is what the Want list counts", async ({ page }) => {
+    await seedBaseChase(page);
+    await openV2(page, "/wantlist");
+    const row = page.getByRole("link", { name: /Obsidian Flames.*To finish/ });
+    await expect(row).toContainText("1 of 2 cards");
+    await expect(row).toContainText("Base set · To finish: 1 missing, about $3.00");
+
+    await page.goto(`/?v=2#${SV3_ROUTE}`);
+    const base = page.getByRole("button", { name: "Base set" });
+    const every = page.getByRole("button", { name: "Every card" });
+    await expect(base).toHaveAttribute("aria-pressed", "true");
+    expect((await every.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await every.click();
+    await expect(every).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await expect(every).toHaveAttribute("aria-pressed", "true");
+
+    await page.goto("/?v=2#/wantlist");
+    await expect(row).toContainText("1 of 4 cards");
+    await expect(row).toContainText("Every card · To finish: 3 missing, about $61.42, 1 unpriced");
+  });
+
   test("a row opens the card", async ({ page }) => {
     await seedWantList(page);
     await openV2(page, "/wantlist");
@@ -466,7 +488,7 @@ test.describe("want list @visual", () => {
     await seedBaseChase(page);
     await openV2(page, "/wantlist");
     await expect(page.getByTestId("want-headline")).toHaveText(
-      "To finish: 4 cards missing across 2 sets, 3 priced, about $361.42, 1 unpriced",
+      "To finish: 2 cards missing across 2 sets, 2 priced, about $303.00",
     );
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);

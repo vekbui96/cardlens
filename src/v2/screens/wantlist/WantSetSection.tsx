@@ -4,6 +4,7 @@ import { useSetPrintings } from "../../../hooks/useSetPrintings.ts";
 import { useSetView } from "../../../hooks/useSetView.ts";
 import type { PokemonCardSummary } from "../../../models/cards.ts";
 import { finishLabel } from "../../../models/finishes.ts";
+import type { SetSizes } from "../../../models/setCompletion.ts";
 import { formatPrice } from "../../../utils/format.ts";
 import {
   Card,
@@ -16,7 +17,7 @@ import {
   UNPRICED,
 } from "../../primitives/index.ts";
 import { applyWantFilters, type WantFilters } from "./wantFilters.ts";
-import { wantForSet, wantSetLine, type WantCard, type WantSet } from "./wantList.ts";
+import { baseRunOf, wantForSet, wantSetLine, type WantCard, type WantSet } from "./wantList.ts";
 import styles from "./wantlist.module.css";
 
 export type SectionKind = "loading" | "error" | "unknown" | "ready";
@@ -36,10 +37,13 @@ export function WantSetSection({
   setId,
   setName,
   ownedNumbers,
+  baseSizes,
   filters,
   onState,
   onRetryReady,
 }: {
+  /** The set's published sizes when it is chased as a base-set goal: only base numbers count. */
+  baseSizes?: SetSizes;
   /** Handed this set's retry, so the shopping view can run it while this section is hidden. */
   onRetryReady?: (key: string, retry: () => void) => void;
   setId: string;
@@ -65,7 +69,9 @@ export function WantSetSection({
 
   // Rarity comes from the catalog card; the printing index does not know it.
   const want = useMemo(() => {
-    const found = ownedNumbers ? wantForSet(ownedNumbers, view.printings) : null;
+    const found = ownedNumbers
+      ? wantForSet(ownedNumbers, view.printings, baseRunOf(baseSizes, view.printings))
+      : null;
     if (!found) return null;
     return {
       ...found,
@@ -76,7 +82,7 @@ export function WantSetSection({
           : { ...c, cardId: `${setId}-${unpadded(c.collectorNumber)}` };
       }),
     };
-  }, [setId, ownedNumbers, view.printings, cardsByNumber]);
+  }, [setId, ownedNumbers, baseSizes, view.printings, cardsByNumber]);
   const kind: SectionKind =
     view.isLoading || printingsPending
       ? "loading"

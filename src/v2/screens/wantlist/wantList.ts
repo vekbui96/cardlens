@@ -1,4 +1,6 @@
 import { printingPrice, type SetPrintingIndex } from "../../../models/printingIndex.ts";
+import { baseSetTotal, isBaseNumber, type SetSizes } from "../../../models/setCompletion.ts";
+import type { ChaseScope } from "../../../storage/goals.ts";
 import { costToFinish } from "../../../web/sets/costToFinish.ts";
 import { formatUsd } from "../../../utils/format.ts";
 
@@ -26,8 +28,10 @@ export interface WantSet {
   unpriced: number;
   /** Sum of the priced ones only, rounded to cents. */
   total: number;
-  /** Distinct card numbers in the set's printing index, owned or not. */
+  /** Distinct card numbers counted (see `target`) in the printing index, owned or not. */
   size?: number;
+  /** What was counted: the base run only, or every card number. */
+  target?: ChaseScope;
 }
 
 export interface WantTotals {
@@ -40,6 +44,18 @@ export interface WantTotals {
 }
 
 /**
+ * The base run a chase can target: set only when the set has secrets
+ * (`baseSetTotal`) AND the printings hold at least one base number, so an
+ * all-alphanumeric promo set is never narrowed to nothing. Undefined when the
+ * sizes or the printings are not known: no target is guessed.
+ */
+export function baseRunOf(set: SetSizes | undefined, index: SetPrintingIndex | null): number | undefined {
+  const base = set ? baseSetTotal(set) : undefined;
+  if (base === undefined || !index) return undefined;
+  return Object.keys(index.byNumber).some((n) => isBaseNumber(n, base)) ? base : undefined;
+}
+
+/**
  * What one started set still needs, from the printing index the Set screen
  * loads (`useSetView`), so the two can never disagree.
  *
@@ -47,13 +63,23 @@ export interface WantTotals {
  * line (`homeFinishParts`): each missing card at its cheapest priced printing,
  * USD only, unpriced cards counted but adding nothing. Returns null when the
  * printings are not known: a set is never guessed at. Pure; nothing is stored.
+ *
+ * With `baseTotal` (a base-set goal) only base numbers count, unless the set has
+ * none at all.
  */
-export function wantForSet(ownedNumbers: readonly string[], index: SetPrintingIndex | null): WantSet | null {
+export function wantForSet(
+  ownedNumbers: readonly string[],
+  index: SetPrintingIndex | null,
+  baseTotal?: number,
+): WantSet | null {
   if (!index) return null;
+  const all = Object.entries(index.byNumber);
+  const base = baseTotal === undefined ? [] : all.filter(([n]) => isBaseNumber(n, baseTotal));
+  const counted = base.length > 0 ? base : all;
   const owned = new Set(ownedNumbers.map(unpadded));
   const seen = new Set<string>();
   const cards: WantCard[] = [];
-  for (const [number, finishes] of Object.entries(index.byNumber)) {
+  for (const [number, finishes] of counted) {
     const key = unpadded(number);
     if (seen.has(key) || owned.has(key)) continue;
     seen.add(key);
@@ -86,7 +112,8 @@ export function wantForSet(ownedNumbers: readonly string[], index: SetPrintingIn
     priced: cost.priced,
     unpriced: cost.missing - cost.priced,
     total: cost.total,
-    size: new Set(Object.keys(index.byNumber).map(unpadded)).size,
+    size: new Set(counted.map(([n]) => unpadded(n))).size,
+    target: base.length > 0 ? "base" : "every",
   };
 }
 

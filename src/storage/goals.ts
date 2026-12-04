@@ -76,6 +76,11 @@ export function isChasing(state: GoalsState, setId: string): boolean {
   return state.sets.some((s) => s.setId === setId);
 }
 
+/** The stored target of a chased set, or null when it is not chased. */
+export function chaseScope(state: GoalsState, setId: string): ChaseScope | null {
+  return state.sets.find((s) => s.setId === setId)?.scope ?? null;
+}
+
 export function isWanted(state: GoalsState, cardId: string): boolean {
   return state.cards.includes(cardId);
 }
