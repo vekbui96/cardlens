@@ -7,6 +7,8 @@ import {
   pickedTotal,
   shoppingText,
   wantedLine,
+  withSingleRarities,
+  withSingleSets,
   type ShoppingEntry,
 } from "./shopping.ts";
 
@@ -51,6 +53,27 @@ describe("filtering single wanted cards", () => {
     expect(ids(shown.priced)).toEqual(["base1-4"]);
     expect(shown.total).toBe(300);
     expect(shoppingText(shown, new Set(), null)).not.toContain("Unknown rarity");
+  });
+});
+
+describe("filter options with single wanted cards", () => {
+  const singles: ShoppingEntry[] = [
+    { ...entry("swsh3-20", 12.5), setName: "Darkness Ablaze", rarity: "Rare Holo VMAX" },
+    { ...entry("swsh3-21", 1), setName: "Darkness Ablaze", rarity: "Rare Holo VMAX" },
+    { ...entry("base1-4", 300), setName: "Base", rarity: "Rare Holo" },
+    entry("base1-9", 5),
+  ];
+
+  it("adds each other set once, after the listed ones", () => {
+    expect(withSingleSets([{ setId: "base1", setName: "Base" }], singles)).toEqual([
+      { setId: "base1", setName: "Base" },
+      { setId: "swsh3", setName: "Darkness Ablaze" },
+    ]);
+  });
+
+  it("adds each rarity once, within the chosen set", () => {
+    expect(withSingleRarities(["Rare Holo"], singles, null)).toEqual(["Rare Holo", "Rare Holo VMAX"]);
+    expect(withSingleRarities(["Common"], singles, "base1")).toEqual(["Common", "Rare Holo"]);
   });
 });
 

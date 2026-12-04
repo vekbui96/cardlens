@@ -9,7 +9,14 @@ import { Chip, ErrorNotice, Panel, Stack, failedOrRetrying } from "../../primiti
 import { ChasedSets } from "./ChasedSets.tsx";
 import { CopyWantList } from "./CopyWantList.tsx";
 import { ShoppingView } from "./ShoppingView.tsx";
-import { buildShopping, filterSingles, wantedLine, type ShoppingEntry } from "./shopping.ts";
+import {
+  buildShopping,
+  filterSingles,
+  wantedLine,
+  withSingleRarities,
+  withSingleSets,
+  type ShoppingEntry,
+} from "./shopping.ts";
 import { holdShoppingMemory, readShoppingMemory } from "./shoppingMemory.ts";
 import { SetSkeleton, WantSetSection, type SectionKind } from "./WantSetSection.tsx";
 import { WantedCards } from "./WantedCards.tsx";
@@ -122,29 +129,48 @@ export function WantListScreen() {
   useEffect(() => setReach((r) => Math.max(r, settled + CONCURRENT)), [settled]);
   const allowed = useMemo(() => new Set(startOrder.slice(0, reach).map((s) => s.setId)), [startOrder, reach]);
 
+  // The shopping view: what is on screen plus the single wanted cards, priced as their rows price them.
+  const [shopping, setShopping] = useState(() => readShoppingMemory().on);
+  useEffect(() => holdShoppingMemory({ on: shopping }), [shopping]);
+  const [singles, setSingles] = useState<Record<string, ShoppingEntry | null>>({});
+  const onResolved = useCallback((cardId: string, entry: ShoppingEntry | null) => {
+    setSingles((prev) =>
+      cardId in prev && JSON.stringify(prev[cardId]) === JSON.stringify(entry)
+        ? prev
+        : { ...prev, [cardId]: entry },
+    );
+  }, []);
+  const loadedSingles = wanted.flatMap((id) => singles[id] ?? []);
+
   const [stored, setStored] = useState(readWantFilters);
   const update = useCallback((next: WantFilters) => {
     setStored(next);
     storeWantFilters(next);
   }, []);
-  // A remembered set that is no longer started is not a filter: it would hide everything.
+  // Only Shopping view lists single wanted cards among the filtered ones, so only there can their set be picked.
+  const singleSetPicked = shopping && loadedSingles.some((e) => setIdFromCardId(e.cardId) === stored.setId);
+  // A remembered set that is not offered is not a filter: it would hide everything.
   const filters = useMemo<WantFilters>(
     () =>
-      stored.setId !== null && started.length > 0 && !started.some((s) => s.setId === stored.setId)
+      stored.setId !== null &&
+      started.length > 0 &&
+      !singleSetPicked &&
+      !started.some((s) => s.setId === stored.setId)
         ? { ...stored, setId: null }
         : stored,
-    [stored, started],
+    [stored, started, singleSetPicked],
   );
   const filtering = isFiltering(filters);
+  const setOptions = shopping ? withSingleSets(started, loadedSingles) : started;
 
   const readyWants = started.map((s) => states[s.setId]?.want);
-  const rarities = useMemo(() => {
-    const inScope = started
+  const setRarities = wantRarities(
+    started
       .filter((s) => filters.setId === null || s.setId === filters.setId)
-      .map((s) => states[s.setId]?.want);
-    const present = wantRarities(inScope);
-    return [...present, ...filters.rarities.filter((r) => !present.includes(r))];
-  }, [started, states, filters.setId, filters.rarities]);
+      .map((s) => states[s.setId]?.want),
+  );
+  const present = shopping ? withSingleRarities(setRarities, loadedSingles, filters.setId) : setRarities;
+  const rarities = [...present, ...filters.rarities.filter((r) => !present.includes(r))];
 
   const totals = sumWant(readyWants);
   const shownTotals = sumWant(
@@ -166,20 +192,8 @@ export function WantListScreen() {
   const failed = started.filter((s) => states[s.setId]?.kind === "error").length;
   const knownSets = Object.keys(ownedCountsBySet).filter((id) => (ownedCountsBySet[id] ?? 0) > 0).length;
 
-  // The shopping view: what is on screen plus the single wanted cards, priced as their rows price them.
-  const [shopping, setShopping] = useState(() => readShoppingMemory().on);
-  useEffect(() => holdShoppingMemory({ on: shopping }), [shopping]);
-  const [singles, setSingles] = useState<Record<string, ShoppingEntry | null>>({});
-  const onResolved = useCallback((cardId: string, entry: ShoppingEntry | null) => {
-    setSingles((prev) =>
-      cardId in prev && JSON.stringify(prev[cardId]) === JSON.stringify(entry)
-        ? prev
-        : { ...prev, [cardId]: entry },
-    );
-  }, []);
   // With no started set there are no filter controls, so a remembered filter must not hide singles.
   const singleFilters = started.length > 0 ? filters : DEFAULT_WANT_FILTERS;
-  const loadedSingles = wanted.flatMap((id) => singles[id] ?? []);
   const shownSetEntries = copySections.flatMap(setEntries);
   const shownSingles = filterSingles(loadedSingles, singleFilters);
   const shoppingList = buildShopping([...shownSetEntries, ...shownSingles]);
@@ -319,11 +333,12 @@ export function WantListScreen() {
             <span className={styles.controlLabel}>Set</span>
             <select
               className={styles.select}
+              data-filter-options={shopping ? "with-singles" : "sets"}
               value={filters.setId ?? ""}
               onChange={(e) => update({ ...filters, setId: e.target.value || null })}
             >
               <option value="">All sets</option>
-              {started.map((s) => (
+              {setOptions.map((s) => (
                 <option key={s.setId} value={s.setId}>
                   {s.setName}
                 </option>
