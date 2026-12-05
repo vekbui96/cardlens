@@ -86,9 +86,12 @@ async function stubPrintings(page: Page): Promise<void> {
  * A connected device against a server that cannot read one of its data files:
  * both sync endpoints answer 503 `store_unavailable` until `repair()`.
  */
-async function connectToBrokenStore(page: Page): Promise<{ requests: () => number; repair: () => void }> {
+async function connectToBrokenStore(
+  page: Page,
+): Promise<{ requests: () => number; repair: () => void; hold: () => () => void }> {
   let broken = true;
   let requests = 0;
+  let gate: Promise<void> | undefined;
   await page.addInitScript(() => {
     localStorage.setItem(
       "cardlens:v1:sync-settings",
@@ -96,8 +99,9 @@ async function connectToBrokenStore(page: Page): Promise<{ requests: () => numbe
     );
   });
   for (const pattern of ["**/api/collection**", "**/api/binders**"]) {
-    await page.route(pattern, (route) => {
+    await page.route(pattern, async (route) => {
       requests += 1;
+      await gate;
       return route.fulfill({
         status: broken ? 503 : 200,
         contentType: "application/json",
@@ -114,6 +118,12 @@ async function connectToBrokenStore(page: Page): Promise<{ requests: () => numbe
     requests: () => requests,
     repair: () => {
       broken = false;
+    },
+    /** Leaves the next requests unanswered until the returned function is called. */
+    hold: () => {
+      let release = () => {};
+      gate = new Promise<void>((resolve) => (release = resolve));
+      return () => release();
     },
   };
 }
@@ -544,6 +554,24 @@ test.describe("layout", () => {
 /* --- Visual --------------------------------------------------------------- */
 
 test.describe("collection @visual", () => {
+  test("a retry against an unavailable server data file", async ({ page }) => {
+    const server = await connectToBrokenStore(page);
+    await openV2(page, "/collection", { seed: "empty" });
+    const sync = page.getByRole("button", { name: /^Sync:/ });
+    await expect(sync).toHaveText("Sync: server data unavailable");
+    const release = server.hold();
+    await sync.click();
+    await expect(sync).toHaveText("Sync: syncing…");
+    await stabiliseForSnapshot(page);
+    // The top of the screen only: the set list below is covered by the other shots.
+    const { width } = page.viewportSize()!;
+    await expect(page).toHaveScreenshot("collection-sync-retry.png", {
+      clip: { x: 0, y: 0, width, height: 480 },
+      timeout: 20000,
+    });
+    release();
+  });
+
   test("the set list, with progress", async ({ page }) => {
     await stubPrintings(page);
     await seedOwned(page);
