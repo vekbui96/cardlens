@@ -148,8 +148,9 @@ export function WantListScreen() {
     setStored(next);
     storeWantFilters(next);
   }, []);
-  // Only Shopping view lists single wanted cards among the filtered ones, so only there can their set be picked.
-  const singleSetPicked = shopping && loadedSingles.some((e) => setIdFromCardId(e.cardId) === stored.setId);
+  // Only Shopping view lists single wanted cards among the filtered ones, so only there can their set be
+  // picked. The card's id says its set, so the pick holds while the card is loading or after it failed.
+  const singleSetPicked = shopping && wanted.some((id) => setIdFromCardId(id) === stored.setId);
   // A remembered set that is not offered is not a filter: it would hide everything.
   const setId =
     stored.setId !== null &&
@@ -158,7 +159,23 @@ export function WantListScreen() {
     !started.some((s) => s.setId === stored.setId)
       ? null
       : stored.setId;
-  const setOptions = shopping ? withSingleSets(started, loadedSingles) : started;
+  const offered = shopping ? withSingleSets(started, loadedSingles) : started;
+  // The picked set's one wanted card may not have arrived: the menu still has to offer it.
+  const setOptions =
+    shopping && setId !== null && !offered.some((s) => s.setId === setId)
+      ? [...offered, { setId, setName: sets?.find((s) => s.id === setId)?.name ?? setId }]
+      : offered;
+  // The picked set's wanted cards, when it is not a listed set and none of them has arrived.
+  const awaited =
+    shopping && setId !== null && started.length > 0 && !started.some((s) => s.setId === setId)
+      ? wanted.filter((id) => setIdFromCardId(id) === setId)
+      : [];
+  const awaitedLine =
+    awaited.length === 0 || awaited.some((id) => singles[id])
+      ? null
+      : awaited.some((id) => !(id in singles))
+        ? "Still loading the wanted card from this set."
+        : "The wanted card from this set did not load.";
 
   const readyWants = started.map((s) => states[s.setId]?.want);
   const setRarities = wantRarities(
@@ -416,12 +433,15 @@ export function WantListScreen() {
         </ErrorNotice>
       ) : null}
 
+      {awaitedLine !== null ? <p className={styles.meta}>{awaitedLine}</p> : null}
+
       {shopping ? (
         <ShoppingView
           list={shoppingList}
           all={allShopping}
           notLoaded={notLoaded}
-          ready={loading === 0 && singlesPending === 0}
+          // "Nothing to shop for" would be wrong while the picked set's card is missing.
+          ready={loading === 0 && singlesPending === 0 && awaitedLine === null}
           canCopy={(loading === 0 || setsFailed) && singlesPending === 0}
           waiting={{
             setListMissing: sets === undefined,

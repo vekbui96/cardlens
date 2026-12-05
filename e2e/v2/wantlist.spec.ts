@@ -229,6 +229,29 @@ test.describe("want list", () => {
     await expect(page.getByLabel("Shopping budget (USD)")).toBeVisible();
   });
 
+  test("a saved set stays picked when its one wanted card does not load", async ({ page }) => {
+    await seedWantList(page);
+    await seedFailedWantedSet(page);
+    await openV2(page, "/wantlist");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    const main = page.getByRole("main");
+    const set = main.getByLabel("Set");
+    const line = main.getByText("The wanted card from this set did not load.");
+    await expect(line).toBeVisible();
+    await expect(set).toHaveValue("swsh3");
+    await expect(main.getByRole("checkbox")).toHaveCount(0);
+    await expect(main.getByRole("button", { name: "Copy shopping list" })).toHaveCount(0);
+
+    // The card is not in the mock catalog, so it fails again; loading on retry is a unit test.
+    await main.getByRole("button", { name: "Try again" }).click();
+    await expect(line).toBeVisible();
+    await expect(set).toHaveValue("swsh3");
+
+    await set.selectOption("");
+    await expect(main.getByRole("checkbox", { name: /Charizard ex/ })).toBeVisible();
+    await expect(line).toHaveCount(0);
+  });
+
   test("Shopping view offers the set and rarity of a single wanted card", async ({ page }) => {
     await seedWantList(page);
     await seedChased(page);
@@ -494,6 +517,7 @@ test.describe("want list @visual", () => {
     await openV2(page, "/wantlist");
     await page.getByRole("button", { name: "Shopping view" }).click();
     await expect(page.getByRole("main")).toContainText("wanted card swsh3-999.");
+    await expect(page.getByRole("main")).toContainText("The wanted card from this set did not load.");
     await expect(page.getByRole("button", { name: "Try again" })).toBeEnabled();
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);
