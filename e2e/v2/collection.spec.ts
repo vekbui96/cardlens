@@ -151,6 +151,29 @@ test.describe("sync with a server data file unavailable", () => {
     await expect(sync).toHaveText("Sync: on");
     await expect(hint).toHaveCount(0);
   });
+
+  test("nothing below moves while a retry is running (#461)", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const server = await connectToBrokenStore(page);
+    await openV2(page, "/collection", { seed: "empty" });
+
+    const sync = page.getByRole("button", { name: /^Sync:/ });
+    const hint = page.getByTestId("collection-sync-hint");
+    const below = page.getByRole("heading", { name: "Value", level: 2 });
+    await expect(hint).toBeVisible();
+    const top = (await below.boundingBox())!.y;
+
+    const release = server.hold();
+    await sync.click();
+    await expect(sync).toHaveText("Sync: syncing…");
+    await expect(hint).toHaveAttribute("data-retrying", "true");
+    expect((await below.boundingBox())!.y).toBe(top);
+
+    release();
+    await expect(sync).toHaveText("Sync: server data unavailable");
+    await expect(hint).not.toHaveAttribute("data-retrying");
+    expect((await below.boundingBox())!.y).toBe(top);
+  });
 });
 
 /* --- The routes ----------------------------------------------------------- */
@@ -559,6 +582,9 @@ test.describe("collection @visual", () => {
     await openV2(page, "/collection", { seed: "empty" });
     const sync = page.getByRole("button", { name: /^Sync:/ });
     await expect(sync).toHaveText("Sync: server data unavailable");
+    // Reached before the hold: waiting for an idle network afterwards outlasts
+    // the sync client's own timeout, which ends the retry as offline.
+    await page.waitForLoadState("networkidle");
     const release = server.hold();
     await sync.click();
     await expect(sync).toHaveText("Sync: syncing…");
@@ -569,6 +595,8 @@ test.describe("collection @visual", () => {
       clip: { x: 0, y: 0, width, height: 480 },
       timeout: 20000,
     });
+    // Still mid-retry once the shot is taken (the button is hidden from roles by now).
+    await expect(page.getByTestId("collection-sync-hint")).toHaveAttribute("data-retrying", "true");
     release();
   });
 

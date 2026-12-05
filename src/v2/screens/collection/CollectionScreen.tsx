@@ -86,6 +86,15 @@ export function CollectionScreen() {
   };
 
   const sync = syncLine(syncStatus);
+  // Every run passes through "syncing", so a retry has to remember what it is
+  // retrying: dropping the reason and putting it back moved everything below.
+  const [settled, setSettled] = useState(syncStatus.state);
+  if (syncStatus.state !== "syncing" && syncStatus.state !== settled) setSettled(syncStatus.state);
+  const retrying = syncStatus.state === "syncing" && settled === "unavailable";
+  const reason =
+    syncStatus.state === "unavailable" || retrying
+      ? syncLine({ ...syncStatus, state: "unavailable" }).hint
+      : "";
   const needsConnect = syncStatus.state === "off";
   const summary = summaryLine(collection.length, totalFinishesOwned, groups);
 
@@ -164,9 +173,13 @@ export function CollectionScreen() {
             {needsConnect ? `${sync.label} · ${sync.hint}` : sync.label}
           </button>
           {/* The one state whose reason has to be read, not only heard. */}
-          {syncStatus.state === "unavailable" && (
-            <p className={styles.syncHint} data-testid="collection-sync-hint">
-              {sync.hint}
+          {reason && (
+            <p
+              className={styles.syncHint}
+              data-testid="collection-sync-hint"
+              data-retrying={retrying || undefined}
+            >
+              {reason}
             </p>
           )}
         </div>
