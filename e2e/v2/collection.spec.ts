@@ -590,6 +590,18 @@ test.describe("collection @visual", () => {
     await expect(page.getByRole("main")).toHaveScreenshot("collection-empty.png", { timeout: 20000 });
   });
 
+  test("an empty collection, after Browse sets", async ({ page }) => {
+    // A viewport shot: where the tap leaves the reader is the thing under test.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openV2(page, "/collection", { seed: "empty" });
+    await expect(page.getByTestId("set-grid").first()).toBeVisible();
+    await page.getByRole("link", { name: /Browse sets/ }).click();
+    await expect(page.getByTestId("set-grid").first()).toBeVisible();
+    await page.mouse.move(0, 0);
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("collection-empty-browse.png", { timeout: 20000 });
+  });
+
   test("an empty owned view", async ({ page }) => {
     await openV2(page, "/owned", { seed: "empty" });
     await expect(page.getByTestId("collection-summary")).toHaveText("Nothing tracked yet");
