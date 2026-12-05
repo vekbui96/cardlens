@@ -25,7 +25,7 @@ export function TradeBuilderScreen() {
   const [get, setGet] = useState<SideTotal>(NONE);
   const [giveLines, setGiveLines] = useState<TradeLine[]>([]);
   const [getLines, setGetLines] = useState<TradeLine[]>([]);
-  const { isOwnedFinish, setOwnedMany } = useLibrary();
+  const { isOwnedFinish, setOwnedMany, ownedFinishes } = useLibrary();
   const { push } = useNavigation();
   // Bumped when a trade is marked done: remounting the sides clears them.
   const [sides, setSides] = useState(0);
@@ -43,7 +43,7 @@ export function TradeBuilderScreen() {
         onLines={setGiveLines}
         onAddCards={() => push({ name: "addmany" })}
       />
-      <GetSide key={`get${sides}`} onTotal={setGet} onLines={setGetLines} />
+      <GetSide key={`get${sides}`} onTotal={setGet} onLines={setGetLines} ownedFinishes={ownedFinishes} />
       <BalanceLine give={give} get={get} />
       <TradeActions give={giveLines} get={getLines} />
       <TradeDone

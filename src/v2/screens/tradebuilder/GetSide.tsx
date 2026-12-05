@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCardDetails } from "../../../hooks/useCardDetails.ts";
 import { useCatalogSearch } from "../../../hooks/useCatalogSearch.ts";
 import { availableFinishes, type PokemonCardSummary } from "../../../models/cards.ts";
+import { readGoals } from "../../../storage/goals.ts";
 import { setIdFromCardId } from "../../../utils/cardId.ts";
 import { CardArt, Money, Panel, Stack, UNPRICED } from "../../primitives/index.ts";
 import { sideTotal, type SideTotal } from "./balanceModel.ts";
@@ -13,6 +15,9 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 const MAX_RESULTS = 8;
 /** Most copies of one card on a side. */
 const MAX_QTY = 99;
+/** Wanted cards looked up at once; most are already cached. */
+const CONCURRENT = 4;
+const NOT_OWNED = (): readonly string[] => [];
 
 interface GetChoice {
   card: PokemonCardSummary;
@@ -24,6 +29,8 @@ interface Props {
   onTotal?: (total: SideTotal) => void;
   /** Told the chosen cards whenever they change, for the copy and image summary. */
   onLines?: (lines: TradeLine[]) => void;
+  /** The finishes owned of a card: a wanted card owned in any is not offered. */
+  ownedFinishes?: (cardId: string) => readonly string[];
 }
 
 /**
@@ -31,8 +38,11 @@ interface Props {
  * what the side adds up to. Held in state only, so a reload clears it. Prices
  * are the catalog's market price (USD); a card without one is "Unpriced".
  */
-export function GetSide({ onTotal, onLines }: Props) {
+export function GetSide({ onTotal, onLines, ownedFinishes = NOT_OWNED }: Props) {
   const [choices, setChoices] = useState<GetChoice[]>([]);
+  // Device-local goals, read once per visit and never written here.
+  const [goals] = useState(readGoals);
+  const wanted = goals.cards.filter((cardId) => ownedFinishes(cardId).length === 0);
   const [text, setText] = useState("");
   // Typing does not search, submit does (the Search screen's rule).
   const [query, setQuery] = useState("");
@@ -177,8 +187,123 @@ export function GetSide({ onTotal, onLines }: Props) {
             </p>
           </>
         ) : null}
+
+        <WantPicks
+          cardIds={wanted}
+          chosen={chosen}
+          onPick={(card) => setChoices((all) => [...all, { card, qty: 1 }])}
+        />
       </Stack>
     </Panel>
+  );
+}
+
+/**
+ * The wanted cards not yet on this side, each added with one tap. Cards are
+ * looked up a few at a time, and each loads, fails and retries on its own.
+ */
+function WantPicks({
+  cardIds,
+  chosen,
+  onPick,
+}: {
+  cardIds: readonly string[];
+  chosen: ReadonlySet<string>;
+  onPick: (card: PokemonCardSummary) => void;
+}) {
+  const [done, setDone] = useState<ReadonlySet<string>>(() => new Set());
+  const onDone = useCallback((cardId: string) => {
+    setDone((prev) => (prev.has(cardId) ? prev : new Set(prev).add(cardId)));
+  }, []);
+  const reach = done.size + CONCURRENT;
+  const left = cardIds.filter((id) => !chosen.has(id)).length;
+
+  return (
+    <section aria-labelledby="get-wanted">
+      <h3 id="get-wanted" className={styles.subhead}>
+        From your want list
+      </h3>
+      {cardIds.length === 0 ? (
+        <p className={styles.meta}>Cards you mark Want on card details appear here until you own them.</p>
+      ) : left === 0 ? (
+        <p className={styles.meta}>Every wanted card is added to this side.</p>
+      ) : (
+        <ul className={styles.list} aria-labelledby="get-wanted">
+          {cardIds.map((cardId, i) =>
+            chosen.has(cardId) ? null : (
+              <li key={cardId}>
+                {i < reach ? (
+                  <WantPick cardId={cardId} onDone={onDone} onPick={onPick} />
+                ) : (
+                  <Waiting name="Loading…" />
+                )}
+              </li>
+            ),
+          )}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function WantPick({
+  cardId,
+  onDone,
+  onPick,
+}: {
+  cardId: string;
+  onDone: (cardId: string) => void;
+  onPick: (card: PokemonCardSummary) => void;
+}) {
+  const details = useCardDetails(cardId);
+  const card = details.data;
+  const settled = Boolean(card) || details.isError;
+  useEffect(() => {
+    if (settled) onDone(cardId);
+  }, [settled, cardId, onDone]);
+
+  if (card) {
+    return (
+      <button
+        type="button"
+        className={styles.pick}
+        aria-label={`Get ${card.name}, ${card.setName} ${card.collectorNumber}`}
+        onClick={() => onPick(card)}
+      >
+        <Line card={card} />
+      </button>
+    );
+  }
+  if (!details.isError) return <Waiting name="Loading…" />;
+  return (
+    <Waiting name="Could not load this card" detail={cardId}>
+      <button
+        type="button"
+        className={styles.remove}
+        aria-label={`Try again: ${cardId}`}
+        onClick={() => void details.refetch()}
+      >
+        Try again
+      </button>
+    </Waiting>
+  );
+}
+
+/** A row with the same box as a loaded one, so a card arriving moves nothing. */
+function Waiting({ name, detail, children }: { name: string; detail?: string; children?: ReactNode }) {
+  return (
+    <div className={styles.waiting}>
+      <span className={styles.row}>
+        <span className={styles.art}>
+          <CardArt name={name} detail="tile" decorative />
+        </span>
+        <span className={styles.text}>
+          <span className={styles.name}>{name}</span>
+          <span className={styles.detail}>{detail ?? " "}</span>
+        </span>
+        <span>{children}</span>
+      </span>
+    </div>
   );
 }
 

@@ -82,6 +82,21 @@
   cursor: pointer;
 }
 
+.subhead {
+  margin: var(--v2-space-0) var(--v2-space-0) var(--v2-space-2);
+  font-size: var(--v2-fs-body);
+  font-weight: var(--v2-fw-medium);
+}
+
+/* A wanted card still loading, or one that failed: the same box as `.pick`. */
+.waiting {
+  min-height: var(--v2-tap);
+  padding: var(--v2-space-2);
+  border-radius: var(--v2-radius-sm);
+  border: var(--v2-border-w) solid var(--v2-border-strong);
+  background: var(--v2-surface-raised);
+}
+
 .chosen {
   display: flex;
   flex-direction: column;
