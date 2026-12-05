@@ -118,6 +118,31 @@ async function connectToBrokenStore(page: Page): Promise<{ requests: () => numbe
   };
 }
 
+/* --- Sync ----------------------------------------------------------------- */
+
+test.describe("sync with a server data file unavailable", () => {
+  test("says why, and a tap tries again until the server answers", async ({ page }) => {
+    const server = await connectToBrokenStore(page);
+    await openV2(page, "/collection", { seed: "empty" });
+
+    const sync = page.getByRole("button", { name: /^Sync:/ });
+    const hint = page.getByTestId("collection-sync-hint");
+    await expect(sync).toHaveText("Sync: server data unavailable");
+    await expect(hint).toHaveText("A data file on the server needs attention");
+    expect((await sync.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+    const before = server.requests();
+    await sync.click();
+    await expect.poll(() => server.requests()).toBeGreaterThan(before);
+    await expect(hint).toBeVisible();
+
+    server.repair();
+    await sync.click();
+    await expect(sync).toHaveText("Sync: on");
+    await expect(hint).toHaveCount(0);
+  });
+});
+
 /* --- The routes ----------------------------------------------------------- */
 
 test.describe("collection & sets", () => {
