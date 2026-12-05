@@ -22,12 +22,19 @@ export function EmptyStart({
   headingLevel,
   status,
   extraActions,
+  onBrowseSets,
 }: {
   headingLevel: 1 | 2;
   /** One quiet line under the hint, announced as a status. */
   status?: ReactNode;
   /** Further tiles after the two ways in. */
   extraActions?: ReactNode;
+  /**
+   * For a caller that already shows the set list, where following the link
+   * would change nothing on screen (#454). A plain click runs this instead;
+   * the tile stays a real link.
+   */
+  onBrowseSets?: () => void;
 }) {
   const Heading = headingLevel === 1 ? "h1" : "h2";
   return (
@@ -47,6 +54,7 @@ export function EmptyStart({
           <div className={styles.actions} role="group" aria-label="Ways to start tracking">
             <Card
               href={`#${screenToPath({ name: "sets" })}`}
+              {...(onBrowseSets ? { onPress: onBrowseSets } : {})}
               className={headingLevel === 1 ? `${styles.tile} ${styles.tilePrimary}` : styles.tile}
               pad={4}
             >

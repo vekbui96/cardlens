@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { SetGroups, SetRowModel } from "./setGroups.ts";
 
 vi.mock("../../../hooks/useOwnedCards.ts", () => ({
@@ -65,6 +65,21 @@ describe("empty collection screens", () => {
     expect(screen.getByRole("link", { name: /Search for a card/ })).toBeTruthy();
     expect(screen.queryByText(/Nothing marked owned yet/)).toBeNull();
     expect(screen.getByText("Scarlet & Violet")).toBeTruthy();
+  });
+
+  it("Browse sets on the set list moves focus to the start of the list (#454)", () => {
+    render(setsView({}));
+    const handledByBrowser = fireEvent.click(screen.getByRole("link", { name: /Browse sets/ }));
+    expect(handledByBrowser).toBe(false);
+    expect(document.activeElement).toBe(screen.getByTestId("sets-list-start"));
+  });
+
+  it("leaves a modified click on Browse sets to the browser", () => {
+    render(setsView({}));
+    const handledByBrowser = fireEvent.click(screen.getByRole("link", { name: /Browse sets/ }), {
+      ctrlKey: true,
+    });
+    expect(handledByBrowser).toBe(true);
   });
 
   it("the set list shows no empty state once anything is owned", () => {

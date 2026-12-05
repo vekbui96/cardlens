@@ -186,6 +186,32 @@ test.describe("collection & sets", () => {
     await expect(page.getByTestId("set-grid").locator("> li")).not.toHaveCount(0);
   });
 
+  test("Browse sets brings the set list on screen and moves focus to it (#454)", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openV2(page, "/collection", { seed: "empty" });
+    const heading = page.getByRole("heading", { name: "Sets", level: 2 });
+    await expect(heading).not.toBeInViewport();
+
+    await page.getByRole("link", { name: /Browse sets/ }).click();
+
+    await expect(heading).toBeInViewport();
+    await expect(page.getByRole("searchbox", { name: "Filter sets" })).toBeInViewport();
+    await expect(page.getByTestId("sets-list-start")).toBeFocused();
+    await expect(page).toHaveURL(/#\/collection$/);
+  });
+
+  test("Browse sets with an unreachable catalog brings the retry on screen (#454)", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openV2(page, "/collection", { seed: "empty", sim: "fail" });
+    const failed = page.getByRole("heading", { name: "Sets could not be loaded" });
+    await expect(failed).toBeVisible();
+
+    await page.getByRole("link", { name: /Browse sets/ }).click();
+
+    await expect(failed).toBeInViewport();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeInViewport();
+  });
+
   test("says which filter emptied the list, and offers to clear it", async ({ page }) => {
     await openV2(page, "/collection", { seed: "empty" });
 
@@ -588,6 +614,18 @@ test.describe("collection @visual", () => {
     // over the real network here, and a phone-width page is tall enough that
     // the last of them is still settling when the default 5s runs out.
     await expect(page.getByRole("main")).toHaveScreenshot("collection-empty.png", { timeout: 20000 });
+  });
+
+  test("an empty collection, after Browse sets", async ({ page }) => {
+    // A viewport shot: where the tap leaves the reader is the thing under test.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openV2(page, "/collection", { seed: "empty" });
+    await expect(page.getByTestId("set-grid").first()).toBeVisible();
+    await page.getByRole("link", { name: /Browse sets/ }).click();
+    await expect(page.getByTestId("set-grid").first()).toBeVisible();
+    await page.mouse.move(0, 0);
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("collection-empty-browse.png", { timeout: 20000 });
   });
 
   test("an empty owned view", async ({ page }) => {
