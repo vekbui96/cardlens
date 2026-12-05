@@ -159,15 +159,18 @@ export function WantListScreen() {
     !started.some((s) => s.setId === stored.setId)
       ? null
       : stored.setId;
+  // With no listed set there is no Set menu and a saved set filters nothing (see `singleFilters`):
+  // every wanted card is listed, so there is no picked set to offer or to explain.
+  const hasSetMenu = started.length > 0;
   const offered = shopping ? withSingleSets(started, loadedSingles) : started;
   // The picked set's one wanted card may not have arrived: the menu still has to offer it.
   const setOptions =
-    shopping && setId !== null && !offered.some((s) => s.setId === setId)
+    shopping && hasSetMenu && setId !== null && !offered.some((s) => s.setId === setId)
       ? [...offered, { setId, setName: sets?.find((s) => s.id === setId)?.name ?? setId }]
       : offered;
   // The picked set's wanted cards, when it is not a listed set and none of them has arrived.
   const awaited =
-    shopping && setId !== null && started.length > 0 && !started.some((s) => s.setId === setId)
+    shopping && hasSetMenu && setId !== null && !started.some((s) => s.setId === setId)
       ? wanted.filter((id) => setIdFromCardId(id) === setId)
       : [];
   const awaitedLine =
@@ -218,7 +221,7 @@ export function WantListScreen() {
   const knownSets = Object.keys(ownedCountsBySet).filter((id) => (ownedCountsBySet[id] ?? 0) > 0).length;
 
   // With no started set there are no filter controls, so a remembered filter must not hide singles.
-  const singleFilters = started.length > 0 ? filters : DEFAULT_WANT_FILTERS;
+  const singleFilters = hasSetMenu ? filters : DEFAULT_WANT_FILTERS;
   const shownSetEntries = copySections.flatMap(setEntries);
   const shownSingles = filterSingles(loadedSingles, singleFilters);
   const shoppingList = buildShopping([...shownSetEntries, ...shownSingles]);
@@ -353,7 +356,7 @@ export function WantListScreen() {
         </div>
       ) : null}
 
-      {started.length > 0 ? (
+      {hasSetMenu ? (
         <Stack gap={3}>
           <label className={styles.control}>
             <span className={styles.controlLabel}>Set</span>

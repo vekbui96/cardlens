@@ -185,6 +185,27 @@ describe("WantListScreen saved set known only from one wanted card", () => {
     expectOnlyThatSet("Still loading the wanted card from this set.");
   });
 
+  it.each([
+    ["failed", "sv9-7"],
+    ["loading", "sv9-99"],
+  ])("with no listed set, filters nothing while the saved set's card is %s", (_, cardId) => {
+    const owned = library.ownedCountsBySet;
+    library.ownedCountsBySet = {};
+    try {
+      failing.card = "sv9-7";
+      writeGoals({ ...EMPTY_GOALS, cards: [cardId, "sv2-1"] });
+      storeWantFilters({ setId: "sv9", rarities: [], sort: "set" });
+      render(<WantListScreen />);
+      fireEvent.click(screen.getByRole("button", { name: "Shopping view" }));
+      // No Set menu, so nothing is picked: every wanted card is listed and there is no "this set".
+      expect(screen.queryByLabelText("Set")).toBeNull();
+      expect(screen.getByRole("checkbox", { name: /Twice Listed/ })).toBeTruthy();
+      expect(screen.queryByText(/wanted card from this set/)).toBeNull();
+    } finally {
+      library.ownedCountsBySet = owned;
+    }
+  });
+
   it("falls back to All sets when no wanted card is from the saved set", () => {
     openShopping("sv2-1");
     expect(setMenu().value).toBe("");
