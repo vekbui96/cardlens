@@ -450,6 +450,20 @@ test.describe("want list", () => {
     await page.getByRole("link", { name: /^Charizard ex, #223/ }).click();
     expect(page.url()).toContain("#/card/sv3-223");
   });
+
+  test("the copied shopping list names a set that did not load", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await seedWantList(page);
+    await seedFailures(page);
+    await openV2(page, "/wantlist");
+    await expect(page.getByRole("main")).toContainText("1 set could not be loaded");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await page.getByRole("button", { name: "Copy shopping list" }).click();
+    await expect(page.getByRole("button", { name: "Shopping list copied" })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+      "Not included: Obsidian Flames, 1 wanted card could not be loaded",
+    );
+  });
 });
 
 test.describe("want list @visual", () => {

@@ -110,6 +110,18 @@ describe("WantListScreen failed loads", () => {
     expect(screen.getByLabelText("Shopping budget (USD)")).toBeTruthy();
   });
 
+  it("names a set that failed in the copied shopping list", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    writeGoals(chaseSet(EMPTY_GOALS, "sv2"));
+    failing.set = "sv2";
+    render(<WantListScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Shopping view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy shopping list" }));
+    await screen.findByRole("button", { name: "Shopping list copied" });
+    expect(writeText.mock.calls[0]?.[0]).toMatch(/Not included: Chased Set could not be loaded$/);
+  });
+
   it("says a tick is not in the total when its set did not load on return", () => {
     writeGoals(chaseSet(EMPTY_GOALS, "sv2"));
     const first = render(<WantListScreen />);
