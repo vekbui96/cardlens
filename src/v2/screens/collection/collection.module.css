@@ -91,6 +91,19 @@
   white-space: nowrap;
 }
 
+.syncGroup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--v2-space-1);
+}
+
+.syncHint {
+  margin: 0;
+  color: var(--v2-fg-muted);
+  font-size: var(--v2-fs-small);
+}
+
 /* Sync is not connected yet: this is the action, so it reads as one. */
 .syncConnect {
   border-color: var(--v2-accent);

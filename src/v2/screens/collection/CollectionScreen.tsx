@@ -80,7 +80,8 @@ export function CollectionScreen() {
       await connectDevice();
       return;
     }
-    if (syncStatus.state === "disabled" || syncStatus.state === "unavailable") return; // nothing the device can fix
+    if (syncStatus.state === "disabled") return; // nothing the device can fix
+    // Including "unavailable": a broken data file can be repaired on the server.
     syncNow();
   };
 
@@ -146,20 +147,29 @@ export function CollectionScreen() {
           toast, so this is the only place it is offered — and the label counts
           minutes against a real clock, which is why snapshots skip it.
         */}
-        <button
-          type="button"
-          className={cx(
-            styles.button,
-            styles.sync,
-            sync.on && styles.syncOn,
-            needsConnect && styles.syncConnect,
+        {/* Always wrapped, so the button keeps its focus when the line comes and goes. */}
+        <div className={styles.syncGroup}>
+          <button
+            type="button"
+            className={cx(
+              styles.button,
+              styles.sync,
+              sync.on && styles.syncOn,
+              needsConnect && styles.syncConnect,
+            )}
+            onClick={() => void onSync()}
+            aria-label={`${sync.label}. ${sync.hint || "No action available"}`}
+            data-snapshot="volatile"
+          >
+            {needsConnect ? `${sync.label} · ${sync.hint}` : sync.label}
+          </button>
+          {/* The one state whose reason has to be read, not only heard. */}
+          {syncStatus.state === "unavailable" && (
+            <p className={styles.syncHint} data-testid="collection-sync-hint">
+              {sync.hint}
+            </p>
           )}
-          onClick={() => void onSync()}
-          aria-label={`${sync.label}. ${sync.hint || "No action available"}`}
-          data-snapshot="volatile"
-        >
-          {needsConnect ? `${sync.label} · ${sync.hint}` : sync.label}
-        </button>
+        </div>
       </Row>
 
       <ValuePanel />

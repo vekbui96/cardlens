@@ -82,6 +82,67 @@ async function stubPrintings(page: Page): Promise<void> {
   );
 }
 
+/**
+ * A connected device against a server that cannot read one of its data files:
+ * both sync endpoints answer 503 `store_unavailable` until `repair()`.
+ */
+async function connectToBrokenStore(page: Page): Promise<{ requests: () => number; repair: () => void }> {
+  let broken = true;
+  let requests = 0;
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "cardlens:v1:sync-settings",
+      JSON.stringify({ token: "store-down", lastPushedAt: 0, lastPulledAt: 0, lastSyncAt: 0 }),
+    );
+  });
+  for (const pattern of ["**/api/collection**", "**/api/binders**"]) {
+    await page.route(pattern, (route) => {
+      requests += 1;
+      return route.fulfill({
+        status: broken ? 503 : 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          broken
+            ? { error: "store_unavailable", unavailable: ["collection"] }
+            : { rows: [], binders: [], at: Date.now() },
+        ),
+      });
+    });
+  }
+  await page.route("**/api/metrics**", (route) => route.abort());
+  return {
+    requests: () => requests,
+    repair: () => {
+      broken = false;
+    },
+  };
+}
+
+/* --- Sync ----------------------------------------------------------------- */
+
+test.describe("sync with a server data file unavailable", () => {
+  test("says why, and a tap tries again until the server answers", async ({ page }) => {
+    const server = await connectToBrokenStore(page);
+    await openV2(page, "/collection", { seed: "empty" });
+
+    const sync = page.getByRole("button", { name: /^Sync:/ });
+    const hint = page.getByTestId("collection-sync-hint");
+    await expect(sync).toHaveText("Sync: server data unavailable");
+    await expect(hint).toHaveText("A data file on the server needs attention");
+    expect((await sync.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+    const before = server.requests();
+    await sync.click();
+    await expect.poll(() => server.requests()).toBeGreaterThan(before);
+    await expect(hint).toBeVisible();
+
+    server.repair();
+    await sync.click();
+    await expect(sync).toHaveText("Sync: on");
+    await expect(hint).toHaveCount(0);
+  });
+});
+
 /* --- The routes ----------------------------------------------------------- */
 
 test.describe("collection & sets", () => {
@@ -513,6 +574,21 @@ test.describe("collection @visual", () => {
     await expect(page.getByTestId("collection-summary")).toHaveText("Nothing tracked yet");
     await stabiliseForSnapshot(page);
     await expect(page.getByRole("main")).toHaveScreenshot("collection-owned-empty.png", { timeout: 20000 });
+  });
+
+  test("sync, with a server data file unavailable", async ({ page }) => {
+    await connectToBrokenStore(page);
+    await openV2(page, "/collection", { seed: "empty" });
+    const sync = page.getByRole("button", { name: /^Sync: server data unavailable/ });
+    await expect(sync).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    // This label counts no minutes, and it is what the shot is about. Unmarked
+    // BEFORE stabilising, which hides the button from role queries too.
+    await sync.evaluate((el) => el.removeAttribute("data-snapshot"));
+    await stabiliseForSnapshot(page);
+    await expect(page.getByRole("main")).toHaveScreenshot("collection-sync-unavailable.png", {
+      timeout: 20000,
+    });
   });
 
   test("a set list that could not be loaded", async ({ page }) => {
