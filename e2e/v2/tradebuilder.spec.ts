@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { openV2, stabiliseForSnapshot } from "./pages/base.ts";
 
 /**
@@ -36,7 +36,41 @@ test.describe("trade builder", () => {
   });
 });
 
+/** Two wanted cards in the mock catalog, seeded into the goals store. */
+async function seedWanted(page: Page): Promise<void> {
+  await page.addInitScript(([key, goals]) => localStorage.setItem(key as string, JSON.stringify(goals)), [
+    "cardlens:v1:goals:v1",
+    { v: 1, sets: [], cards: ["swsh3-20", "sv3-125"] },
+  ] as const);
+}
+
+test.describe("trade builder want list", () => {
+  test("adds a wanted card to the get side and takes it back", async ({ page }) => {
+    await seedWanted(page);
+    await openV2(page, "/tradebuilder");
+    const wanted = page.getByRole("list", { name: "From your want list" });
+    await expect(wanted.getByRole("button", { name: /^Get / })).toHaveCount(2);
+    const first = wanted.getByRole("button", { name: /^Get / }).first();
+    expect((await first.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await first.click();
+    await expect(page.getByTestId("get-total")).toContainText("1 card");
+    await expect(wanted.getByRole("button", { name: /^Get / })).toHaveCount(1);
+    await page.getByRole("button", { name: /^Remove .* from what you get/ }).click();
+    await expect(wanted.getByRole("button", { name: /^Get / })).toHaveCount(2);
+  });
+});
+
 test.describe("trade builder @visual", () => {
+  test("a want list in the get side", async ({ page }) => {
+    await seedWanted(page);
+    await openV2(page, "/tradebuilder");
+    const wanted = page.getByRole("list", { name: "From your want list" });
+    await expect(wanted.getByRole("button", { name: /^Get / })).toHaveCount(2);
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page.getByRole("main")).toHaveScreenshot("tradebuilder-wanted.png", { timeout: 20000 });
+  });
+
   test("first run: the empty give side", async ({ page }) => {
     await openV2(page, "/tradebuilder");
     await page.waitForLoadState("networkidle");
