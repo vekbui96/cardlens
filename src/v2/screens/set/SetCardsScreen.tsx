@@ -17,6 +17,7 @@ import { useSetView } from "../../../hooks/useSetView.ts";
 import { baseRunOf } from "../wantlist/wantList.ts";
 import { RARITY_FILTERS } from "../../../features/results/rarityFilters.ts";
 import { BINDER_PAGE_SIZE } from "../../../models/binder.ts";
+import { chaseScope, readGoals } from "../../../storage/goals.ts";
 import { ChaseSetToggle } from "./ChaseSetToggle.tsx";
 import { CopyMissingList } from "./CopyMissingList.tsx";
 import { FinishLine } from "./FinishLine.tsx";
@@ -77,7 +78,10 @@ export function SetCardsScreen({ setId, setName }: { setId: string; setName: str
   const { cards, finishesFor, priceFor } = view;
   // The Want list's own rule, so a target is offered only where it changes what is counted.
   const sizes = useSets().data?.find((s) => s.id === setId);
-  const hasBaseRun = baseRunOf(sizes, view.printings) !== undefined;
+  const baseRun = baseRunOf(sizes, view.printings);
+  const [chase, setChase] = useState(() => ({ setId, scope: chaseScope(readGoals(), setId) }));
+  // The set switcher keeps this screen mounted: re-read when the set changes.
+  if (chase.setId !== setId) setChase({ setId, scope: chaseScope(readGoals(), setId) });
 
   const slots = useMemo(
     () => buildSlots(cards, { finishesFor, ownedFinishes, excludedFinishes }),
@@ -148,10 +152,19 @@ export function SetCardsScreen({ setId, setName }: { setId: string; setName: str
           }
         />
 
-        <FinishLine slots={slots} priceFor={priceFor} settled={settled} />
+        <FinishLine
+          slots={slots}
+          priceFor={priceFor}
+          settled={settled}
+          baseTotal={chase.scope === "base" ? baseRun : undefined}
+        />
 
         <Row gap={2} wrap>
-          <ChaseSetToggle setId={setId} hasBaseRun={hasBaseRun} />
+          <ChaseSetToggle
+            setId={setId}
+            hasBaseRun={baseRun !== undefined}
+            onStored={(scope) => setChase({ setId, scope })}
+          />
         </Row>
 
         <Notices

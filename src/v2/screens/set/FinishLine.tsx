@@ -1,3 +1,4 @@
+import { isBaseNumber } from "../../../models/setCompletion.ts";
 import { costToFinish, costToFinishLabel } from "../../../web/sets/costToFinish.ts";
 import type { PrintingSlot } from "./slots.ts";
 import styles from "./set.module.css";
@@ -14,14 +15,20 @@ export function FinishLine({
   slots,
   priceFor,
   settled,
+  baseTotal,
 }: {
   slots: readonly PrintingSlot[];
   priceFor: (collectorNumber: string, finish: string) => number | undefined;
   settled: boolean;
+  /** Set for a base-set chase: only base numbers are counted, and the line says so. */
+  baseTotal?: number;
 }) {
+  const base = baseTotal !== undefined;
+  const counted = base ? slots.filter((s) => isBaseNumber(s.collectorNumber, baseTotal)) : slots;
   let text = "";
-  if (settled && slots.length > 0) {
-    text = costToFinishLabel(costToFinish(slots, priceFor)) ?? "Complete";
+  if (settled && counted.length > 0) {
+    text = costToFinishLabel(costToFinish(counted, priceFor)) ?? "Complete";
+    if (base) text = `Base set · ${text}`;
   }
   return (
     <p className={styles.finishLine} data-testid="finish-line">

@@ -434,8 +434,12 @@ test.describe("want list", () => {
     const every = page.getByRole("button", { name: "Every card" });
     await expect(base).toHaveAttribute("aria-pressed", "true");
     expect((await every.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    const finish = page.getByTestId("finish-line");
+    // The catalog mock holds only #125 (owned) and the secret #223 for this set.
+    await expect(finish).toHaveText("Base set · Complete");
     await every.click();
     await expect(every).toHaveAttribute("aria-pressed", "true");
+    await expect(finish).toHaveText("To finish: 1 printing missing, 1 priced, about $58.42");
     await page.reload();
     await expect(every).toHaveAttribute("aria-pressed", "true");
 
