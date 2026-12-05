@@ -64,25 +64,53 @@ export function SetsView({
   const shown = groups.inProgress.length + groups.complete.length + groups.rest.length;
   const filteredToNothing = shown === 0 && query.trim().length > 0 && !isLoading && !isError;
   const listStart = useRef<HTMLDivElement>(null);
+  const failureStart = useRef<HTMLDivElement>(null);
+  // With nothing owned the first-run panel fills a phone's screen and points at
+  // sets that are not there, so a failure has to be said above it.
+  const failureFirst = isError && !hasCollection;
 
   /**
    * "Browse sets" on this screen: the sets are already here, below the fold.
    * Focus goes to the start of the list, not into the filter field, which would
-   * open a phone's keyboard over the very sets that were asked for.
+   * open a phone's keyboard over the very sets that were asked for. With no list
+   * to go to, it goes to the failure and its retry.
    */
   const goToList = () => {
-    const el = listStart.current;
+    const el = failureFirst ? failureStart.current : listStart.current;
     if (!el) return;
     const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     el.focus({ preventScroll: true });
     el.scrollIntoView?.({ block: "start", behavior: still ? "auto" : "smooth" });
   };
 
+  // Says what could not be reached and offers the retry, without blaming the
+  // reader. The catalog fails in bursts, and everything already marked owned is
+  // still on the device — so this is a partial outage worth naming, not a broken
+  // app.
+  const failure = (
+    <ErrorNotice title="Sets could not be loaded" headingLevel={2} onRetry={onRetry}>
+      The set catalog did not answer. Anything you have already marked owned is safe on this device.
+    </ErrorNotice>
+  );
+
   return (
     <Stack gap={5}>
+      {failureFirst ? (
+        <div
+          ref={failureStart}
+          className={styles.listStart}
+          role="group"
+          aria-label="Set list problem"
+          tabIndex={-1}
+        >
+          {failure}
+        </div>
+      ) : null}
+
       {/*
         A fresh device: the same empty state as Home and Everything owned
-        (#165), first, with every set still listed below it.
+        (#165), first unless the set list failed, with every set still listed
+        below it.
       */}
       {hasCollection ? null : <EmptyStart headingLevel={2} onBrowseSets={goToList} />}
 
@@ -121,15 +149,7 @@ export function SetsView({
         </div>
       </div>
 
-      {isError ? (
-        // Says what could not be reached and offers the retry, without
-        // blaming the reader. The catalog fails in bursts, and everything
-        // already marked owned is still on the device — so this is a partial
-        // outage worth naming, not a broken app.
-        <ErrorNotice title="Sets could not be loaded" headingLevel={2} onRetry={onRetry}>
-          The set catalog did not answer. Anything you have already marked owned is safe on this device.
-        </ErrorNotice>
-      ) : null}
+      {isError && !failureFirst ? failure : null}
 
       {isLoading && !isError && shown === 0 ? <SetSkeletons /> : null}
 

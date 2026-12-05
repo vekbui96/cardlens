@@ -212,6 +212,19 @@ test.describe("collection & sets", () => {
     await expect(page.getByRole("button", { name: "Try again" })).toBeInViewport();
   });
 
+  test("a failed set list is said on the first screen, above the first-run panel (#456)", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openV2(page, "/collection", { seed: "empty", sim: "fail" });
+    const retry = page.getByRole("button", { name: "Try again" });
+
+    await expect(retry).toBeInViewport({ ratio: 1 });
+    const retryBox = await retry.boundingBox();
+    const firstRunBox = await page.getByRole("heading", { name: "Nothing tracked yet" }).boundingBox();
+    expect(retryBox!.y + retryBox!.height).toBeLessThan(firstRunBox!.y);
+  });
+
   test("says which filter emptied the list, and offers to clear it", async ({ page }) => {
     await openV2(page, "/collection", { seed: "empty" });
 
