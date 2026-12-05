@@ -95,6 +95,20 @@ async function seedFailures(page: Page): Promise<void> {
   await page.route("https://api.tcgdex.net/**", (route) => route.abort());
 }
 
+/** A saved Set filter on a set known only from one wanted card, which is not in the catalog. */
+async function seedFailedWantedSet(page: Page): Promise<void> {
+  await page.addInitScript(
+    (entries) => {
+      for (const [key, value] of entries) localStorage.setItem(key as string, JSON.stringify(value));
+    },
+    [
+      [GOALS_KEY, { v: 1, sets: [], cards: ["swsh3-999"] }],
+      ["cardlens:v1:want-filters", { setId: "swsh3", rarities: [], sort: "set" }],
+    ],
+  );
+  await page.route("https://api.tcgdex.net/**", (route) => route.abort());
+}
+
 /**
  * Obsidian Flames (197 base of 230) chased as a base-set goal: #150 is a missing
  * base card, #201 and #223 are secret rares. Goals are seeded only when absent,
@@ -213,6 +227,29 @@ test.describe("want list", () => {
     await expect(page.getByRole("checkbox", { name: /Charizard ex/ })).toBeVisible();
     await expect(page.getByText(/so missing from this list: wanted card swsh3-999\./)).toBeVisible();
     await expect(page.getByLabel("Shopping budget (USD)")).toBeVisible();
+  });
+
+  test("a saved set stays picked when its one wanted card does not load", async ({ page }) => {
+    await seedWantList(page);
+    await seedFailedWantedSet(page);
+    await openV2(page, "/wantlist");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    const main = page.getByRole("main");
+    const set = main.getByLabel("Set");
+    const line = main.getByText("The wanted card from this set did not load.");
+    await expect(line).toBeVisible();
+    await expect(set).toHaveValue("swsh3");
+    await expect(main.getByRole("checkbox")).toHaveCount(0);
+    await expect(main.getByRole("button", { name: "Copy shopping list" })).toHaveCount(0);
+
+    // The card is not in the mock catalog, so it fails again; loading on retry is a unit test.
+    await main.getByRole("button", { name: "Try again" }).click();
+    await expect(line).toBeVisible();
+    await expect(set).toHaveValue("swsh3");
+
+    await set.selectOption("");
+    await expect(main.getByRole("checkbox", { name: /Charizard ex/ })).toBeVisible();
+    await expect(line).toHaveCount(0);
   });
 
   test("Shopping view offers the set and rarity of a single wanted card", async ({ page }) => {
@@ -472,6 +509,19 @@ test.describe("want list @visual", () => {
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);
     await expect(page).toHaveScreenshot("wantlist-shopping-failed.png", { fullPage: true });
+  });
+
+  test("the shopping view with a saved set whose wanted card did not load", async ({ page }) => {
+    await seedWantList(page);
+    await seedFailedWantedSet(page);
+    await openV2(page, "/wantlist");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await expect(page.getByRole("main")).toContainText("wanted card swsh3-999.");
+    await expect(page.getByRole("main")).toContainText("The wanted card from this set did not load.");
+    await expect(page.getByRole("button", { name: "Try again" })).toBeEnabled();
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-shopping-set-wanted-failed.png", { fullPage: true });
   });
 
   test("the shopping view with a ticked card whose set did not load on return", async ({ page }) => {

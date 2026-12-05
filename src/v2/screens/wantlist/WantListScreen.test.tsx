@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { buildPrintingIndex } from "../../../models/printingIndex.ts";
 import { chaseSet, EMPTY_GOALS, writeGoals } from "../../../storage/goals.ts";
 import { resetShoppingMemory } from "./shoppingMemory.ts";
+import { storeWantFilters } from "./wantFilters.ts";
 import { WantListScreen } from "./WantListScreen.tsx";
 
 const library = {
@@ -135,6 +136,81 @@ describe("WantListScreen failed loads", () => {
     await screen.findByRole("button", { name: "Shopping list copied" });
     expect(writeText.mock.calls[0]?.[0]).toMatch(/Not included: your sets could not be loaded$/);
     expect(screen.queryByRole("heading", { name: "Nothing to shop for" })).toBeNull();
+  });
+});
+
+describe("WantListScreen saved set known only from one wanted card", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    Object.assign(failing, { sets: false, set: "", card: "" });
+  });
+  afterAll(() => Object.assign(failing, { sets: false, set: "", card: "" }));
+
+  function openShopping(cardId: string) {
+    writeGoals({ ...EMPTY_GOALS, cards: [cardId] });
+    storeWantFilters({ setId: "sv9", rarities: [], sort: "set" });
+    const view = render(<WantListScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Shopping view" }));
+    return view;
+  }
+  const setMenu = () => screen.getByLabelText<HTMLSelectElement>("Set");
+
+  function expectOnlyThatSet(line: string) {
+    expect(setMenu().value).toBe("sv9");
+    // The catalog has no name for it here, so the id names it.
+    expect(setMenu().selectedOptions[0]?.textContent).toBe("sv9");
+    expect(screen.getByRole("option", { name: "All sets" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy shopping list" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Nothing to shop for" })).toBeNull();
+    expect(screen.getByText(line)).toBeTruthy();
+  }
+
+  it("keeps the filter when the card did not load, and shows it once it does", () => {
+    failing.card = "sv9-7";
+    const view = openShopping("sv9-7");
+    expectOnlyThatSet("The wanted card from this set did not load.");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+
+    failing.card = "";
+    view.rerender(<WantListScreen />);
+    expect(setMenu().value).toBe("sv9");
+    expect(screen.getByRole("checkbox", { name: /Chase Card/ })).toBeTruthy();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.queryByText(/wanted card from this set/)).toBeNull();
+  });
+
+  it("keeps the filter while the card is still loading", () => {
+    openShopping("sv9-99");
+    expectOnlyThatSet("Still loading the wanted card from this set.");
+  });
+
+  it.each([
+    ["failed", "sv9-7"],
+    ["loading", "sv9-99"],
+  ])("with no listed set, filters nothing while the saved set's card is %s", (_, cardId) => {
+    const owned = library.ownedCountsBySet;
+    library.ownedCountsBySet = {};
+    try {
+      failing.card = "sv9-7";
+      writeGoals({ ...EMPTY_GOALS, cards: [cardId, "sv2-1"] });
+      storeWantFilters({ setId: "sv9", rarities: [], sort: "set" });
+      render(<WantListScreen />);
+      fireEvent.click(screen.getByRole("button", { name: "Shopping view" }));
+      // No Set menu, so nothing is picked: every wanted card is listed and there is no "this set".
+      expect(screen.queryByLabelText("Set")).toBeNull();
+      expect(screen.getByRole("checkbox", { name: /Twice Listed/ })).toBeTruthy();
+      expect(screen.queryByText(/wanted card from this set/)).toBeNull();
+    } finally {
+      library.ownedCountsBySet = owned;
+    }
+  });
+
+  it("falls back to All sets when no wanted card is from the saved set", () => {
+    openShopping("sv2-1");
+    expect(setMenu().value).toBe("");
+    expect(screen.getByRole("checkbox", { name: /\$10\.00/ })).toBeTruthy();
+    expect(screen.queryByText(/wanted card from this set/)).toBeNull();
   });
 });
 
