@@ -169,10 +169,14 @@ export function wantedLine(
     .join(" · ");
 }
 
-/** How many ticked cards the filters leave off `shown`; `all` is the list before filtering. */
-export function hiddenPicks(shown: ShoppingList, all: ShoppingList, picked: ReadonlySet<string>): number {
+/** The ticked cards the filters leave off `shown`; `all` is the list before filtering. */
+function hiddenEntries(shown: ShoppingList, all: ShoppingList, picked: ReadonlySet<string>): ShoppingEntry[] {
   const listed = new Set(shown.priced.map((e) => e.cardId));
-  return all.priced.filter((e) => picked.has(e.cardId) && !listed.has(e.cardId)).length;
+  return all.priced.filter((e) => picked.has(e.cardId) && !listed.has(e.cardId));
+}
+
+export function hiddenPicks(shown: ShoppingList, all: ShoppingList, picked: ReadonlySet<string>): number {
+  return hiddenEntries(shown, all, picked).length;
 }
 
 /** A typed USD amount ("150", "$1,000.50"), or null when it is not one. */
@@ -217,14 +221,15 @@ export function shoppingText(
     `Total: ${amount(list.total)} for ${plural(list.priced.length, "priced card", "priced cards")}`,
   ];
   const chosen = pickedTotal(all, picked);
+  const hidden = hiddenEntries(list, all, picked);
   if (chosen.count > 0) {
-    const hidden = hiddenPicks(list, all, picked);
-    const note = hidden > 0 ? ` (${hidden} hidden by filters)` : "";
+    const note = hidden.length > 0 ? ` (${hidden.length} hidden by filters)` : "";
     summary.push(`Picked: ${plural(chosen.count, "card", "cards")}, ${amount(chosen.total)}${note}`);
   }
   if (unloaded > 0) summary.push(unloadedLine(unloaded));
   if (budget !== null) summary.push(`Budget: ${budgetLine(budget, chosen.total, unloaded > 0)}`);
   blocks.push(summary.join("\n"));
+  if (hidden.length > 0) blocks.push(["Picked, hidden by filters:", ...hidden.map(line)].join("\n"));
   if (notLoaded.length > 0) blocks.push(`Not included: ${notLoaded.join(", ")} could not be loaded`);
   return blocks.join("\n\n");
 }

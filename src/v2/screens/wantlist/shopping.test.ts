@@ -188,6 +188,14 @@ describe("shopping list", () => {
     expect(text).toContain("Budget: $2.80 left of $25.00");
   });
 
+  it("names each pick a filter hides, and writes no block when none is hidden", () => {
+    const shown = buildShopping([entry("d", 2.2)]);
+    const text = shoppingText(shown, new Set(["c", "d", "gone"]), null, [], list);
+    expect(text).toContain("\n\nPicked, hidden by filters:\nc #1 - $20.00 · Set");
+    expect(text.match(/^d #1/gm)).toHaveLength(1);
+    expect(shoppingText(list, new Set(["c", "d"]), null)).not.toContain("Picked, hidden by filters");
+  });
+
   it("says what is left of a budget, or how far over", () => {
     expect(budgetLine(30, 20)).toBe("$10.00 left of $30.00");
     expect(budgetLine(15, 20)).toBe("$5.00 over the $15.00 budget");

@@ -256,7 +256,7 @@ export function WantListScreen() {
     ) : null;
   const notLoaded = [
     ...(setsFailed ? ["your sets"] : []),
-    ...(failed > 0 ? [plural(failed, "set", "sets")] : []),
+    ...started.filter((s) => states[s.setId]?.kind === "error").map((s) => s.setName),
     ...(missingCards.length > 0 ? [plural(missingCards.length, "wanted card", "wanted cards")] : []),
   ];
 
