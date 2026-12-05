@@ -95,6 +95,20 @@ async function seedFailures(page: Page): Promise<void> {
   await page.route("https://api.tcgdex.net/**", (route) => route.abort());
 }
 
+/** A saved Set filter on a set known only from one wanted card, which is not in the catalog. */
+async function seedFailedWantedSet(page: Page): Promise<void> {
+  await page.addInitScript(
+    (entries) => {
+      for (const [key, value] of entries) localStorage.setItem(key as string, JSON.stringify(value));
+    },
+    [
+      [GOALS_KEY, { v: 1, sets: [], cards: ["swsh3-999"] }],
+      ["cardlens:v1:want-filters", { setId: "swsh3", rarities: [], sort: "set" }],
+    ],
+  );
+  await page.route("https://api.tcgdex.net/**", (route) => route.abort());
+}
+
 /**
  * Obsidian Flames (197 base of 230) chased as a base-set goal: #150 is a missing
  * base card, #201 and #223 are secret rares. Goals are seeded only when absent,
@@ -472,6 +486,18 @@ test.describe("want list @visual", () => {
     await page.waitForLoadState("networkidle");
     await stabiliseForSnapshot(page);
     await expect(page).toHaveScreenshot("wantlist-shopping-failed.png", { fullPage: true });
+  });
+
+  test("the shopping view with a saved set whose wanted card did not load", async ({ page }) => {
+    await seedWantList(page);
+    await seedFailedWantedSet(page);
+    await openV2(page, "/wantlist");
+    await page.getByRole("button", { name: "Shopping view" }).click();
+    await expect(page.getByRole("main")).toContainText("wanted card swsh3-999.");
+    await expect(page.getByRole("button", { name: "Try again" })).toBeEnabled();
+    await page.waitForLoadState("networkidle");
+    await stabiliseForSnapshot(page);
+    await expect(page).toHaveScreenshot("wantlist-shopping-set-wanted-failed.png", { fullPage: true });
   });
 
   test("the shopping view with a ticked card whose set did not load on return", async ({ page }) => {
