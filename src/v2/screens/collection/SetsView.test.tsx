@@ -12,7 +12,7 @@ const NO_GROUPS: SetGroups = {
   hiddenByFilter: 0,
 };
 
-function renderView(props: { isError: boolean; onRetry: () => void }) {
+function renderView(props: { isError: boolean; onRetry: () => void; hasCollection?: boolean }) {
   return render(
     <SetsView
       groups={NO_GROUPS}
@@ -26,6 +26,35 @@ function renderView(props: { isError: boolean; onRetry: () => void }) {
     />,
   );
 }
+
+const precedes = (a: Element, b: Element) =>
+  Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+describe("SetsView with a set list that failed", () => {
+  it("puts the failure above the first-run panel, once", () => {
+    renderView({ isError: true, onRetry: () => {}, hasCollection: false });
+
+    const retry = screen.getByRole("button", { name: "Try again" });
+    expect(precedes(retry, screen.getByRole("heading", { name: "Nothing tracked yet" }))).toBe(true);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
+
+  it("sends Browse sets to the failure", async () => {
+    renderView({ isError: true, onRetry: () => {}, hasCollection: false });
+
+    await userEvent.click(screen.getByRole("link", { name: /Browse sets/ }));
+
+    expect(screen.getByRole("group", { name: "Set list problem" })).toHaveFocus();
+  });
+
+  it("leaves the failure below the filter when something is owned", () => {
+    renderView({ isError: true, onRetry: () => {} });
+
+    const filter = screen.getByRole("searchbox", { name: "Filter sets" });
+    expect(precedes(filter, screen.getByRole("button", { name: "Try again" }))).toBe(true);
+    expect(screen.queryByRole("group", { name: "Set list problem" })).not.toBeInTheDocument();
+  });
+});
 
 describe("SetsView errors use the shared ErrorNotice", () => {
   it("says the catalog did not answer inside an alert, and retries from the shared button", async () => {
