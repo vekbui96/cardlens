@@ -63,6 +63,14 @@
   font-weight: var(--v2-fw-bold);
 }
 
+/* Five tabs do not fit one phone row: wrap, so none is off screen. */
+@media (max-width: 599px) /* v2-tokens-allow: phone widths, where the strip overflows */ {
+  .tabs {
+    flex-wrap: wrap;
+    border-radius: var(--v2-radius-lg);
+  }
+}
+
 /* --- Buttons and inputs --------------------------------------------------- */
 
 .button {

@@ -479,6 +479,27 @@ test.describe("layout", () => {
       .evaluateAll((els) => [...new Set(els.map((el) => Math.round(el.getBoundingClientRect().x)))]);
     expect(xs).toHaveLength(1);
   });
+
+  test("shows every view tab, none of them off screen", async ({ page }) => {
+    await openV2(page, "/collection");
+
+    const tabs = page.getByRole("navigation", { name: "Collection views" }).getByRole("link");
+    await expect(tabs).toHaveCount(5);
+    const width = page.viewportSize()!.width;
+    const boxes = await tabs.evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: Math.round(r.top), height: r.height };
+      }),
+    );
+    for (const b of boxes) {
+      expect(b.left).toBeGreaterThanOrEqual(0);
+      expect(b.right).toBeLessThanOrEqual(width);
+      expect(b.height).toBeGreaterThanOrEqual(44);
+    }
+    // A wide window keeps the strip on one row.
+    if (width >= 1440) expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
+  });
 });
 
 /* --- Visual --------------------------------------------------------------- */
