@@ -3,6 +3,8 @@ node_modules
 
 # build output
 dist
+# Storybook static build (npm run build-storybook); deployed to private Commons, never to Pages
+storybook-static
 dist-ssr
 *.local
 

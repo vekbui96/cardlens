@@ -28,6 +28,7 @@ Most of this was learned the hard way; the numbers and incident stories live in 
   - `cardlens-triage`: facts when something is broken.
 - **End long sessions with `/reflect`**: it proposes the smallest doc/skill/agent edit for each thing that went wrong, then applies what Ve approves.
 
+- **Storybook** (10.x, React + Vite): `npm run storybook` (dev, :6006); `npm run build-storybook` → gitignored `storybook-static/` (relative paths, served from private Commons at `/components/cardlens/`, never Pages). Stories sit next to their component, use only `src/stories/fixtures.ts` synthetic data, and `src/stories/network.ts` makes any fetch/XHR from a story fail. `npm run check:stories` (in verify) fails when a component exported from `src/components/` or `src/v2/primitives/` has no story.
 - `npm run test` / `npx vitest run <file>` — unit tests (jsdom); `npx playwright test` — e2e; `npm run dev:all` — Vite + server.
 - **Prettier is enforced by CI.** Run `npm run format` after any scripted/bulk edit.
 - **e2e on SERVER-PC must use isolated ports:** `CL_E2E_PORT=5273 CL_E2E_API_PORT=8887`. Default API port 8787 is the LIVE `cardlens` service and `reuseExistingServer` would reuse it, writing into the live collection.
