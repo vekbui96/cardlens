@@ -19,6 +19,7 @@ protected, so Ve merges it.
 
 ## Lessons
 
+- 2026-12-05 [deploy] merge-pr refuses a deploy string other than the one test-gate verified: put the exact string passed to test-gate -ExpectString in the Plan comment.
 - 2026-12-05 [pages] Short CSS declarations often exist elsewhere in the live bundles: for a CSS-only deploy check, include the next rule's class prefix to make the string unique.
 - 2026-12-04 [deploy] A via-policy build is refused at merge while main has server commits the live server lacks: compare LIVE_SERVER_HEAD with main under server/ before building.
 - 2026-12-04 [deploy] If main has a protected server commit the live server lacks, merge-pr refuses every loop merge: compare LIVE_SERVER_HEAD with main first and skip until it is deployed by hand.
