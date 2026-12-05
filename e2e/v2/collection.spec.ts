@@ -86,9 +86,12 @@ async function stubPrintings(page: Page): Promise<void> {
  * A connected device against a server that cannot read one of its data files:
  * both sync endpoints answer 503 `store_unavailable` until `repair()`.
  */
-async function connectToBrokenStore(page: Page): Promise<{ requests: () => number; repair: () => void }> {
+async function connectToBrokenStore(
+  page: Page,
+): Promise<{ requests: () => number; repair: () => void; hold: () => () => void }> {
   let broken = true;
   let requests = 0;
+  let gate: Promise<void> | undefined;
   await page.addInitScript(() => {
     localStorage.setItem(
       "cardlens:v1:sync-settings",
@@ -96,8 +99,9 @@ async function connectToBrokenStore(page: Page): Promise<{ requests: () => numbe
     );
   });
   for (const pattern of ["**/api/collection**", "**/api/binders**"]) {
-    await page.route(pattern, (route) => {
+    await page.route(pattern, async (route) => {
       requests += 1;
+      await gate;
       return route.fulfill({
         status: broken ? 503 : 200,
         contentType: "application/json",
@@ -114,6 +118,12 @@ async function connectToBrokenStore(page: Page): Promise<{ requests: () => numbe
     requests: () => requests,
     repair: () => {
       broken = false;
+    },
+    /** Leaves the next requests unanswered until the returned function is called. */
+    hold: () => {
+      let release = () => {};
+      gate = new Promise<void>((resolve) => (release = resolve));
+      return () => release();
     },
   };
 }
@@ -140,6 +150,29 @@ test.describe("sync with a server data file unavailable", () => {
     await sync.click();
     await expect(sync).toHaveText("Sync: on");
     await expect(hint).toHaveCount(0);
+  });
+
+  test("nothing below moves while a retry is running (#461)", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const server = await connectToBrokenStore(page);
+    await openV2(page, "/collection", { seed: "empty" });
+
+    const sync = page.getByRole("button", { name: /^Sync:/ });
+    const hint = page.getByTestId("collection-sync-hint");
+    const below = page.getByRole("heading", { name: "Value", level: 2 });
+    await expect(hint).toBeVisible();
+    const top = (await below.boundingBox())!.y;
+
+    const release = server.hold();
+    await sync.click();
+    await expect(sync).toHaveText("Sync: syncing…");
+    await expect(hint).toHaveAttribute("data-retrying", "true");
+    expect((await below.boundingBox())!.y).toBe(top);
+
+    release();
+    await expect(sync).toHaveText("Sync: server data unavailable");
+    await expect(hint).not.toHaveAttribute("data-retrying");
+    expect((await below.boundingBox())!.y).toBe(top);
   });
 });
 
@@ -544,6 +577,29 @@ test.describe("layout", () => {
 /* --- Visual --------------------------------------------------------------- */
 
 test.describe("collection @visual", () => {
+  test("a retry against an unavailable server data file", async ({ page }) => {
+    const server = await connectToBrokenStore(page);
+    await openV2(page, "/collection", { seed: "empty" });
+    const sync = page.getByRole("button", { name: /^Sync:/ });
+    await expect(sync).toHaveText("Sync: server data unavailable");
+    // Reached before the hold: waiting for an idle network afterwards outlasts
+    // the sync client's own timeout, which ends the retry as offline.
+    await page.waitForLoadState("networkidle");
+    const release = server.hold();
+    await sync.click();
+    await expect(sync).toHaveText("Sync: syncing…");
+    await stabiliseForSnapshot(page);
+    // The top of the screen only: the set list below is covered by the other shots.
+    const { width } = page.viewportSize()!;
+    await expect(page).toHaveScreenshot("collection-sync-retry.png", {
+      clip: { x: 0, y: 0, width, height: 480 },
+      timeout: 20000,
+    });
+    // Still mid-retry once the shot is taken (the button is hidden from roles by now).
+    await expect(page.getByTestId("collection-sync-hint")).toHaveAttribute("data-retrying", "true");
+    release();
+  });
+
   test("the set list, with progress", async ({ page }) => {
     await stubPrintings(page);
     await seedOwned(page);
