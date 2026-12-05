@@ -154,6 +154,11 @@
  * basis: the two rules live in different stylesheets, so which of them set the
  * basis would be decided by bundle order.
  */
+/* Where "Browse sets" lands: clear of the sticky header, not under it. */
+.listStart {
+  scroll-margin-top: calc(var(--v2-header-offset) + var(--v2-space-3));
+}
+
 .filter {
   flex: 1 1 14em;
   max-width: 24em;

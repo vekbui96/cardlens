@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { screenToPath } from "../../../app/screenUrl.ts";
 import { EmptyStart } from "../home/EmptyStart.tsx";
 import type { SetTiers } from "../../../models/setCompletion.ts";
@@ -62,6 +63,20 @@ export function SetsView({
 }: SetsViewProps) {
   const shown = groups.inProgress.length + groups.complete.length + groups.rest.length;
   const filteredToNothing = shown === 0 && query.trim().length > 0 && !isLoading && !isError;
+  const listStart = useRef<HTMLDivElement>(null);
+
+  /**
+   * "Browse sets" on this screen: the sets are already here, below the fold.
+   * Focus goes to the start of the list, not into the filter field, which would
+   * open a phone's keyboard over the very sets that were asked for.
+   */
+  const goToList = () => {
+    const el = listStart.current;
+    if (!el) return;
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView?.({ block: "start", behavior: still ? "auto" : "smooth" });
+  };
 
   return (
     <Stack gap={5}>
@@ -69,23 +84,32 @@ export function SetsView({
         A fresh device: the same empty state as Home and Everything owned
         (#165), first, with every set still listed below it.
       */}
-      {hasCollection ? null : <EmptyStart headingLevel={2} />}
+      {hasCollection ? null : <EmptyStart headingLevel={2} onBrowseSets={goToList} />}
 
-      <Row gap={3} align="center" wrap>
-        <Field
-          type="search"
-          className={styles.filter}
-          value={query}
-          onChange={(e) => onQuery(e.target.value)}
-          placeholder="Filter sets"
-          label="Filter sets"
-        />
-        {query.trim() ? (
-          <span className={styles.muted}>
-            {shown} of {shown + groups.hiddenByFilter} sets
-          </span>
-        ) : null}
-      </Row>
+      <div
+        ref={listStart}
+        className={styles.listStart}
+        role="group"
+        aria-label="Set list"
+        tabIndex={-1}
+        data-testid="sets-list-start"
+      >
+        <Row gap={3} align="center" wrap>
+          <Field
+            type="search"
+            className={styles.filter}
+            value={query}
+            onChange={(e) => onQuery(e.target.value)}
+            placeholder="Filter sets"
+            label="Filter sets"
+          />
+          {query.trim() ? (
+            <span className={styles.muted}>
+              {shown} of {shown + groups.hiddenByFilter} sets
+            </span>
+          ) : null}
+        </Row>
+      </div>
 
       <div role="group" aria-label="Sort sets by">
         <div className={styles.sortRow} data-testid="sort-chips">
