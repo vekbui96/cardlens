@@ -56,6 +56,34 @@ describe("FinishLine", () => {
     expect(screen.getByText("To finish: 1 printing missing, none priced")).toBeInTheDocument();
   });
 
+  it("with a base total, counts base numbers only and says so", () => {
+    render(
+      <FinishLine slots={[slot("1"), slot("2"), slot("3")]} priceFor={priceFor} settled baseTotal={1} />,
+    );
+    expect(
+      screen.getByText("Base set · To finish: 1 printing missing, 1 priced, about $4.50"),
+    ).toBeInTheDocument();
+  });
+
+  it("calls the base set complete when only secrets are still missing", () => {
+    render(
+      <FinishLine
+        slots={[slot("1", { held: true }), slot("2", { excluded: true }), slot("3"), slot("TG01")]}
+        priceFor={priceFor}
+        settled
+        baseTotal={2}
+      />,
+    );
+    expect(screen.getByText("Base set · Complete")).toBeInTheDocument();
+  });
+
+  it("says nothing, not Complete, when the shown printings hold no base number", () => {
+    const { container } = render(
+      <FinishLine slots={[slot("3")]} priceFor={priceFor} settled baseTotal={2} />,
+    );
+    expect(container.textContent).toBe("");
+  });
+
   it("holds its space but says nothing until the set has settled or when there are no printings", () => {
     const { container, rerender } = render(<FinishLine slots={[]} priceFor={priceFor} settled={false} />);
     expect(container.textContent).toBe("");

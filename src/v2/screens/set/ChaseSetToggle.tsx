@@ -25,7 +25,16 @@ const TARGETS: ReadonlyArray<[ChaseScope, string]> = [
  * storage) leaves them as they were and says so, with the same save behind Try
  * again.
  */
-export function ChaseSetToggle({ setId, hasBaseRun = false }: { setId: string; hasBaseRun?: boolean }) {
+export function ChaseSetToggle({
+  setId,
+  hasBaseRun = false,
+  onStored,
+}: {
+  setId: string;
+  hasBaseRun?: boolean;
+  /** Told the new target after a save that worked, so the screen's figures can follow it. */
+  onStored?: (scope: ChaseScope | null) => void;
+}) {
   /** The stored target, or null when the set is not chased. */
   const [stored, setStored] = useState(() => chaseScope(readGoals(), setId));
   /** The target that could not be saved, or undefined when there is nothing to report. */
@@ -47,6 +56,7 @@ export function ChaseSetToggle({ setId, hasBaseRun = false }: { setId: string; h
     }
     setUnsaved(undefined);
     setStored(want);
+    onStored?.(want);
   };
 
   const chasing = stored !== null;

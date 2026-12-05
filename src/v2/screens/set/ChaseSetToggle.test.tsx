@@ -120,6 +120,19 @@ describe("ChaseSetToggle when the goal cannot be saved", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("reports a target only once it is saved", async () => {
+    const user = userEvent.setup();
+    const onStored = vi.fn();
+    render(<ChaseSetToggle setId="sv3" onStored={onStored} />);
+    const full = fillStorage();
+    await user.click(screen.getByRole("button", { name: "Chase this set" }));
+    expect(onStored).not.toHaveBeenCalled();
+    full.mockRestore();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onStored).toHaveBeenCalledTimes(1);
+    expect(onStored).toHaveBeenCalledWith("base");
+  });
+
   it("clears the notice when the set changes", async () => {
     const user = userEvent.setup();
     const view = render(<ChaseSetToggle setId="sv3" />);
