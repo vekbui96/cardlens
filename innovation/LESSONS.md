@@ -19,6 +19,18 @@ protected, so Ve merges it.
 
 ## Lessons
 
+- 2026-12-05 [deploy] A non-ASCII -ExpectString (middle dot) is read back garbled from the gate record, so merge-pr refuses it: use ASCII.
+- 2026-12-05 [tests] stabiliseForSnapshot waits for network idle and hides volatile controls: with a held request, reach idle before holding, and click first.
+- 2026-12-05 [deploy] merge-pr refuses a deploy string other than the one test-gate verified: put the exact string passed to test-gate -ExpectString in the Plan comment.
+- 2026-12-05 [pages] Short CSS declarations often exist elsewhere in the live bundles: for a CSS-only deploy check, include the next rule's class prefix to make the string unique.
+- 2026-12-04 [deploy] A via-policy build is refused at merge while main has server commits the live server lacks: compare LIVE_SERVER_HEAD with main under server/ before building.
+- 2026-12-04 [deploy] If main has a protected server commit the live server lacks, merge-pr refuses every loop merge: compare LIVE_SERVER_HEAD with main first and skip until it is deployed by hand.
+- 2026-12-03 [deploy] A hand-merged fix to a protected server path blocks every later loop merge (gap-refused) until the server is deployed by hand: deploy it right after merging.
+- 2026-12-03 [ci] GitHub can create a PR's CI run 10 minutes or more late: on a ci-infra retry, check gh run list for the existing head before pushing anything.
+- 2026-12-03 [tools] The guard reads a progress -Detail that names a .ps1 script as a script call and blocks it: describe the step in words.
+- 2026-12-03 [tools] A standalone Start-Sleep 120 can be refused by the tool harness: a background deploy sends a completion notice, so wait for that.
+- 2026-12-03 [ci] Playwright E2E runs in 3 shards and its required result appears only after all finish: a slow shard makes wait-ci.ps1 refuse it as missing.
+- 2026-12-03 [tests] update-snapshots.ps1 -Specs needs the full path e2e/v2/<name>.spec.ts; a bare screen name fails at once.
 - 2026-12-03 [docker] Docker Desktop is gone from server-pc: visual baselines run on the docker-host VM through DOCKER_HOST=ssh://docker-host (update-snapshots.ps1 sets it).
 - 2026-12-03 [sqlite] The live cardlens store is SQLite (cardlens.db): a data snapshot is a VACUUM INTO copy, never a file copy of a database that is open.
 - 2026-12-03 [pages] A static-only Pages change (no JS or CSS string) is verified by comparing the served bytes of the changed file, not by a string in the bundle.
