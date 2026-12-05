@@ -91,12 +91,11 @@
   white-space: nowrap;
 }
 
+/* The finish decides the price and comes last, so the line wraps, never cuts. */
 .detail {
   color: var(--v2-fg-muted);
   font-size: var(--v2-fs-small);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* A shopping row: the whole row ticks the card (or, unpriced, opens it). */
@@ -116,13 +115,6 @@
 
 .pick .text {
   flex: 1;
-}
-
-/* The finish decides the price and comes last, so a shopping row wraps. */
-.pick .detail {
-  overflow: visible;
-  text-overflow: clip;
-  white-space: normal;
 }
 
 .pick:focus-visible,
