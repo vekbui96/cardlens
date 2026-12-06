@@ -31,6 +31,26 @@ describe("shoppingToCsv", () => {
     expect(shoppingToCsv(buildShopping([]))).toBe("name,set,number,printing,price_usd\r\n");
   });
 
+  it("ends with a 'Not included' row when a set did not load", () => {
+    const list = buildShopping([{ ...base, cardId: "x-1", name: "Big", price: 40.5 }]);
+    expect(shoppingToCsv(list, ["Obsidian Flames"]).split("\r\n")).toEqual([
+      "name,set,number,printing,price_usd",
+      "Big,Set,1,Normal,40.50",
+      "Not included: Obsidian Flames could not be loaded",
+      "",
+    ]);
+  });
+
+  it("quotes the row when several names make it contain a comma", () => {
+    const list = buildShopping([]);
+    expect(shoppingToCsv(list, ["A", "B"])).toContain(`"Not included: A, B could not be loaded"\r\n`);
+  });
+
+  it("is unchanged when nothing failed to load", () => {
+    const list = buildShopping([{ ...base, cardId: "x-1", name: "Big", price: 40.5 }]);
+    expect(shoppingToCsv(list, [])).toBe(shoppingToCsv(list));
+  });
+
   it("names the file from the local date", () => {
     expect(shoppingCsvFileName(new Date(2026, 11, 6))).toBe("cardlens-shopping-2026-12-06.csv");
   });

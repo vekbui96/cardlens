@@ -10,7 +10,7 @@ export const CSV_UNPRICED = "unpriced";
  * most expensive first, then the unpriced ones. Quoting and formula safety are
  * `cell`'s, as for the owned-cards file.
  */
-export function shoppingToCsv(list: ShoppingList): string {
+export function shoppingToCsv(list: ShoppingList, notLoaded: readonly string[] = []): string {
   const lines = ["name,set,number,printing,price_usd"];
   for (const e of [...list.priced, ...list.unpriced]) {
     lines.push(
@@ -24,6 +24,10 @@ export function shoppingToCsv(list: ShoppingList): string {
           : CSV_UNPRICED,
       ].join(","),
     );
+  }
+  // A partial list says so in the file too, as the copied text does.
+  if (notLoaded.length > 0) {
+    lines.push(cell(`Not included: ${notLoaded.join(", ")} could not be loaded`));
   }
   return lines.join("\r\n") + "\r\n";
 }

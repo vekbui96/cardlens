@@ -22,8 +22,8 @@ import { shoppingCsvFileName, shoppingToCsv } from "./shoppingCsv.ts";
 import styles from "./wantlist.module.css";
 
 /** BOM first so Excel reads it as UTF-8, as for the owned-cards file. */
-function downloadCsv(list: ShoppingList): void {
-  const blob = new Blob(["﻿" + shoppingToCsv(list)], { type: "text/csv;charset=utf-8" });
+function downloadCsv(list: ShoppingList, notLoaded: readonly string[]): void {
+  const blob = new Blob(["﻿" + shoppingToCsv(list, notLoaded)], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -124,7 +124,12 @@ export function ShoppingView({
           <Chip onPress={() => void copyList()}>
             {copy === "copied" ? "Shopping list copied" : "Copy shopping list"}
           </Chip>
-          <Chip onPress={() => downloadCsv(list)}>Download CSV</Chip>
+          <Chip
+            onPress={() => downloadCsv(list, notLoaded)}
+            {...(notLoaded.length > 0 ? { label: "Download CSV, partial list" } : {})}
+          >
+            Download CSV
+          </Chip>
         </div>
       ) : null}
       {canCopy && count > 0 && notLoaded.length > 0 ? (
