@@ -1062,6 +1062,17 @@ Check ((@(Get-PromptSections 'build') -join ',') -eq '0,2,3,6') 'build prompts l
 Check ($rlC -match "-PromptKind 'buildmerge'" -and $rlC -match "\{ 'buildmerge' \} else \{ 'buildfix' \}") 'continuation sessions get the trimmed prompt kinds'
 Check ($rlC -match 'Get-BuildPrecheck -Issue \$n' -and $rlC -match 'Set-PrecheckRefused' -and $rlC -match '-Turns \$bTurns' -and $rlC -notmatch "-Turns \(\[int\]\`$Cfg\.build\.maxTurns\)") 'run-loop pre-checks every build and uses the build caps in every build session'
 
+# ---- Ve's Ops loop controls (kit loop-controls.ps1; its own tests + the wiring here) -------------------------------
+$lcOut = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\test-loop-controls.ps1" 2>&1 | ForEach-Object { "$_" })
+Check ($LASTEXITCODE -eq 0 -and ($lcOut[-1] -match '^TEST-LOOP-CONTROLS PASS')) "test-loop-controls.ps1 passes ($($lcOut | Select-Object -Last 3))"
+Check ($rlC -match [regex]::Escape(". `"`$PSScriptRoot\loop-controls.ps1`"") -and $rlC -match [regex]::Escape("'D:\hub\state\loop-controls.json'")) 'run-loop loads loop-controls.ps1 and names the hub''s loop-controls.json (the hub marks the loop covered by that)'
+Check ($rlC -match "Get-LoopControlsContext -LoopName 'cardlens'") 'run-loop reads the controls under the hub''s loop name (cardlens)'
+$iCap = $rlC.IndexOf('if ($RunCap.Refuse)'); $iLc = $rlC.IndexOf('if ($LoopControls.Refuse)'); $iLog = $rlC.IndexOf('$script:LogFile = Join-Path $script:LoopHome "logs\run-$RunId.log"'); $iClaude = $rlC.IndexOf('Invoke-Session -Kind')
+Check ($iCap -gt 0 -and $iCap -lt $iLc -and $iLc -lt $iLog -and $iLc -lt $iClaude) 'the run cap still applies first; the controls are checked before the run log and before any claude session'
+Check ($rlC -match 'Write-LoopControlsSkip' -and $rlC -match 'LOOP-RESULT PAUSED') 'a refused start is recorded (run-paused log, skip state, LOOP-RESULT PAUSED)'
+Check ($rlC -match "runNotes\.Add\(`"LOOP CONTROLS: \`$\(\`$LoopControls\.Warn\)`"\)" -and $rlC -match "-like 'LOOP CONTROLS:\*'") 'a manual run while paused or capped carries the warning into the summary (also NOTHING-TO-DO)'
+Check ($rlC -match "w = 'selftest'" -and $rlC -match "w = 'dry run'" -and $rlC -match 'AutomaticOnlyForSwitch:\(\[bool\]\$ProductReview\)') 'selftests and dry runs are exempt; the weekly product review stops on the switch but never counts against a cap'
+
 if ($script:fail -gt 0) { Write-Host "TEST-QUEUE-RULES FAIL ($script:fail failed, $script:pass passed)"; exit 1 }
 Write-Host "TEST-QUEUE-RULES PASS ($script:pass checks)"
 exit 0
