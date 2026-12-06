@@ -84,9 +84,16 @@ export interface FilterState {
   missingOnly: boolean;
   /** Reveal printings taken out of the master set, so they can be put back. */
   showExcluded: boolean;
+  /** View state only: missing printings, cheapest first. Implies missing-only. */
+  cheapestFirst: boolean;
 }
 
-export const NO_FILTERS: FilterState = { rarityKey: "all", missingOnly: false, showExcluded: false };
+export const NO_FILTERS: FilterState = {
+  rarityKey: "all",
+  missingOnly: false,
+  showExcluded: false,
+  cheapestFirst: false,
+};
 
 /**
  * **A filtered view is not a binder page.**
@@ -102,13 +109,34 @@ export const NO_FILTERS: FilterState = { rarityKey: "all", missingOnly: false, s
  * pages without it are the pages you are actually filling.
  */
 export function isBinderOrder(filters: FilterState): boolean {
-  return filters.rarityKey === "all" && !filters.missingOnly;
+  return filters.rarityKey === "all" && !filters.missingOnly && !filters.cheapestFirst;
 }
 
 /** Apply the filters that are not already applied upstream by rarity. */
 export function visibleSlots(slots: PrintingSlot[], filters: FilterState): PrintingSlot[] {
   const shown = filters.showExcluded ? slots : slots.filter((s) => !s.excluded);
-  return filters.missingOnly ? shown.filter((s) => !s.held && !s.excluded) : shown;
+  return filters.missingOnly || filters.cheapestFirst ? shown.filter((s) => !s.held && !s.excluded) : shown;
+}
+
+/**
+ * Missing printings ordered by price, low to high. Unpriced ones come last in
+ * their incoming (collector) order: the sort is stable and they compare equal.
+ * Does not mutate its input.
+ */
+export function sortCheapestFirst(
+  slots: PrintingSlot[],
+  priceFor: (collectorNumber: string, finish: CollectFinish) => number | undefined,
+): PrintingSlot[] {
+  const priced = (s: PrintingSlot) => priceFor(s.collectorNumber, s.finish);
+  return slots
+    .map((slot, index) => ({ slot, index, price: priced(slot) }))
+    .sort((a, b) => {
+      if (a.price === undefined && b.price === undefined) return a.index - b.index;
+      if (a.price === undefined) return 1;
+      if (b.price === undefined) return -1;
+      return a.price - b.price || a.index - b.index;
+    })
+    .map((x) => x.slot);
 }
 
 /** Nine-pocket pages, but only where drawing them is honest. */

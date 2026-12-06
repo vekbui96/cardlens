@@ -17,6 +17,7 @@ import { useSetView } from "../../../hooks/useSetView.ts";
 import { baseRunOf } from "../wantlist/wantList.ts";
 import { RARITY_FILTERS } from "../../../features/results/rarityFilters.ts";
 import { BINDER_PAGE_SIZE } from "../../../models/binder.ts";
+import { isBaseNumber } from "../../../models/setCompletion.ts";
 import { chaseScope, readGoals } from "../../../storage/goals.ts";
 import { ChaseSetToggle } from "./ChaseSetToggle.tsx";
 import { CopyMissingList } from "./CopyMissingList.tsx";
@@ -29,6 +30,7 @@ import {
   NO_FILTERS,
   pagesFor,
   pricedCount,
+  sortCheapestFirst,
   visibleSlots,
   type FilterState,
   type PrintingSlot,
@@ -87,7 +89,14 @@ export function SetCardsScreen({ setId, setName }: { setId: string; setName: str
     () => buildSlots(cards, { finishesFor, ownedFinishes, excludedFinishes }),
     [cards, finishesFor, ownedFinishes, excludedFinishes],
   );
-  const visible = useMemo(() => visibleSlots(slots, filters), [slots, filters]);
+  const baseOnly = chase.scope === "base" && baseRun !== undefined ? baseRun : undefined;
+  const visible = useMemo(() => {
+    const shown = visibleSlots(slots, filters);
+    if (!filters.cheapestFirst) return shown;
+    const inScope =
+      baseOnly === undefined ? shown : shown.filter((s) => isBaseNumber(s.collectorNumber, baseOnly));
+    return sortCheapestFirst(inScope, priceFor);
+  }, [slots, filters, baseOnly, priceFor]);
   const pages = useMemo(() => pagesFor(visible, filters), [visible, filters]);
   const excludedCount = useMemo(() => slots.filter((s) => s.excluded).length, [slots]);
   const priced = useMemo(() => pricedCount(visible, priceFor), [visible, priceFor]);
@@ -208,6 +217,13 @@ export function SetCardsScreen({ setId, setName }: { setId: string; setName: str
           >
             Missing only
           </Chip>
+          <Chip
+            onPress={() => setFilters((s) => ({ ...s, cheapestFirst: !s.cheapestFirst }))}
+            pressed={filters.cheapestFirst}
+            tone={filters.cheapestFirst ? "accent" : "default"}
+          >
+            Cheapest missing
+          </Chip>
           {/* Every slot of the set, not `visible`: the list is the set's want list
               whichever filter is on. */}
           <CopyMissingList
@@ -233,12 +249,14 @@ export function SetCardsScreen({ setId, setName }: { setId: string; setName: str
 
       {settled && visible.length === 0 ? (
         <Panel
-          title={filters.missingOnly ? "Nothing missing" : `No ${rarity.short} cards here`}
+          title={
+            filters.missingOnly || filters.cheapestFirst ? "Nothing missing" : `No ${rarity.short} cards here`
+          }
           headingLevel={2}
         >
           <Stack gap={3}>
             <p className={styles.prose}>
-              {filters.missingOnly
+              {filters.missingOnly || filters.cheapestFirst
                 ? "Every printing that survived these filters is already held."
                 : `${setName} has no cards at this rarity.`}
             </p>
