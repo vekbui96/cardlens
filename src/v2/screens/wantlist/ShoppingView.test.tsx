@@ -14,6 +14,19 @@ const list = buildShopping([
 describe("ShoppingView", () => {
   beforeEach(resetShoppingMemory);
 
+  it("offers Download CSV with the list, and a partial note when a set did not load", () => {
+    const view = render(<ShoppingView list={list} notLoaded={[]} ready />);
+    expect(screen.getByRole("button", { name: "Download CSV" })).toBeTruthy();
+    expect(screen.queryByText(/Partial list/)).toBeNull();
+    view.rerender(<ShoppingView list={list} notLoaded={["Obsidian Flames"]} ready />);
+    expect(screen.getByText("Partial list: Obsidian Flames could not be loaded")).toBeTruthy();
+  });
+
+  it("has no Download CSV when nothing is listed", () => {
+    render(<ShoppingView list={buildShopping([])} notLoaded={[]} ready />);
+    expect(screen.queryByRole("button", { name: "Download CSV" })).toBeNull();
+  });
+
   it("keeps the typed budget and ticks when it is closed and opened again", () => {
     const first = render(<ShoppingView list={list} notLoaded={[]} ready />);
     const status = () => screen.getByRole("status");
