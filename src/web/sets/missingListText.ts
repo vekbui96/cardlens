@@ -1,3 +1,4 @@
+import { isBaseNumber } from "../../models/setCompletion.ts";
 import { finishLabel } from "../../models/finishes.ts";
 import { formatUsd } from "../../utils/format.ts";
 
@@ -32,15 +33,20 @@ export function missingListText(
   slots: readonly MissingListSlot[],
   priceFor: (collectorNumber: string, finish: string) => number | undefined,
   setName: string,
+  /** Set for a base-set chase: only base numbers are listed, and the header says so. */
+  baseTotal?: number,
 ): { text: string; count: number } {
-  const wanted = slots.filter((s) => !s.excluded);
+  const inGoal =
+    baseTotal === undefined ? slots : slots.filter((s) => isBaseNumber(s.collectorNumber, baseTotal));
+  const wanted = inGoal.filter((s) => !s.excluded);
   const missing = wanted.filter((s) => !s.held);
   if (missing.length === 0) return { text: "", count: 0 };
   const lines = missing.map((s) =>
     missingLine(s.card.name, s.collectorNumber, s.finish, priceFor(s.collectorNumber, s.finish)),
   );
+  const title = baseTotal === undefined ? setName : `${setName} (base set)`;
   return {
-    text: [`${setName}: missing ${missing.length} of ${wanted.length}`, ...lines].join("\n"),
+    text: [`${title}: missing ${missing.length} of ${wanted.length}`, ...lines].join("\n"),
     count: missing.length,
   };
 }
