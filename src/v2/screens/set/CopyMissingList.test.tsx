@@ -50,6 +50,25 @@ describe("CopyMissingList", () => {
     expect(await screen.findByRole("button", { name: "Missing list copied" })).toBeInTheDocument();
   });
 
+  it("copies only base numbers on a base-set chase", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    setClipboard(writeText);
+    render(
+      <CopyMissingList
+        slots={[...missing, slot("Secret", "105")]}
+        priceFor={priceFor}
+        setName="Paldea"
+        printingsKnown
+        baseTotal={100}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Copy missing list" }));
+    expect(writeText).toHaveBeenCalledWith(
+      "Paldea (base set): missing 2 of 2\nBulbasaur #1 - $1.50\nIvysaur #2 - unpriced",
+    );
+  });
+
   it("shows the text in a selectable box when the clipboard refuses", async () => {
     const user = userEvent.setup();
     setClipboard(vi.fn().mockRejectedValue(new Error("denied")));

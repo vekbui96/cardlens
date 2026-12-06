@@ -215,6 +215,7 @@ export function SetCardsScreen({ setId, setName }: { setId: string; setName: str
             priceFor={priceFor}
             setName={setName}
             printingsKnown={view.printings !== null}
+            baseTotal={chase.scope === "base" ? baseRun : undefined}
           />
           {excludedCount > 0 ? (
             <Chip

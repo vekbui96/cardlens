@@ -18,22 +18,25 @@ export function CopyMissingList({
   priceFor,
   setName,
   printingsKnown,
+  baseTotal,
 }: {
   slots: readonly MissingListSlot[];
   priceFor: (collectorNumber: string, finish: string) => number | undefined;
   setName: string;
   printingsKnown: boolean;
+  /** Set for a base-set chase: the list holds base numbers only (like the To finish line). */
+  baseTotal?: number;
 }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const [text, setText] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const { count } = missingListText(slots, priceFor, setName);
+  const { count } = missingListText(slots, priceFor, setName, baseTotal);
   if (!printingsKnown || count === 0) return null;
 
   const copy = async () => {
-    const list = missingListText(slots, priceFor, setName);
+    const list = missingListText(slots, priceFor, setName, baseTotal);
     setText(list.text);
     const ok = await copyLink(list.text);
     setState(ok ? "copied" : "failed");
