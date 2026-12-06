@@ -7,6 +7,7 @@ import {
   NO_FILTERS,
   pagesFor,
   pricedCount,
+  sortCheapestFirst,
   visibleSlots,
   type FilterState,
   type SlotSources,
@@ -128,7 +129,7 @@ describe("isBinderOrder — a filtered view is not a binder page", () => {
   });
 
   it("restores pages when the filter is cleared", () => {
-    const filtered: FilterState = { rarityKey: "sir", missingOnly: true, showExcluded: false };
+    const filtered: FilterState = { ...NO_FILTERS, rarityKey: "sir", missingOnly: true };
     expect(isBinderOrder(filtered)).toBe(false);
     expect(isBinderOrder({ ...filtered, ...NO_FILTERS })).toBe(true);
   });
@@ -191,6 +192,37 @@ describe("visibleSlots", () => {
     expect(visibleSlots(build(), { ...NO_FILTERS, missingOnly: true }).map((s) => s.collectorNumber)).toEqual(
       ["3"],
     );
+  });
+});
+
+describe("cheapest missing", () => {
+  const price = (table: Record<string, number>) => (n: string) => table[n];
+  const cheap: FilterState = { ...NO_FILTERS, cheapestFirst: true };
+
+  it("lists only missing printings, never held or excluded, and draws no binder pages", () => {
+    const slots = buildSlots(
+      run(4),
+      sources({
+        ownedFinishes: (id) => (id === "set1-1" ? ["normal"] : []),
+        excludedFinishes: (id) => (id === "set1-2" ? ["normal"] : []),
+      }),
+    );
+    expect(visibleSlots(slots, cheap).map((s) => s.collectorNumber)).toEqual(["3", "4"]);
+    expect(isBinderOrder(cheap)).toBe(false);
+    expect(pagesFor(visibleSlots(slots, cheap), cheap)).toEqual([]);
+  });
+
+  it("orders low to high with unpriced last, in collector order", () => {
+    const slots = buildSlots(run(5), sources());
+    const sorted = sortCheapestFirst(slots, price({ "2": 5, "4": 0.5, "5": 5 }));
+    expect(sorted.map((s) => s.collectorNumber)).toEqual(["4", "2", "5", "1", "3"]);
+  });
+
+  it("does not mutate its input", () => {
+    const slots = buildSlots(run(3), sources());
+    const before = slots.map((s) => s.key);
+    sortCheapestFirst(slots, price({ "3": 1 }));
+    expect(slots.map((s) => s.key)).toEqual(before);
   });
 });
 

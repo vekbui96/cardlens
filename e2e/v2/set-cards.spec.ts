@@ -198,6 +198,19 @@ test.describe("set cards", () => {
     await expect(page.getByTestId("binder-pages")).toBeVisible();
   });
 
+  test("Cheapest missing shows a flat grid, and turning it off restores the pages", async ({ page }) => {
+    await installSet(page, 12);
+    await openV2(page, ROUTE);
+    await expect(page.getByTestId("binder-pages")).toBeVisible();
+
+    await page.getByRole("button", { name: "Cheapest missing" }).click();
+    await expect(page.getByTestId("binder-pages")).toBeHidden();
+    await expect(page.getByTestId("filtered-count")).toContainText("printings match these filters");
+
+    await page.getByRole("button", { name: "Cheapest missing" }).click();
+    await expect(page.getByTestId("binder-pages")).toBeVisible();
+  });
+
   test("an unrecognised foil renders as words, and stays unpriced", async ({ page }) => {
     // Sets keep inventing foils; anything hardcoded is wrong by the next
     // release. And an unknown pattern may NOT borrow its base type's price —
@@ -262,6 +275,16 @@ test.describe("set cards @visual", () => {
     await expect(page.getByRole("heading", { name: "Page 2", level: 2 })).toBeVisible();
     await stabiliseForSnapshot(page);
     await expect(page.getByRole("main")).toHaveScreenshot("set-cards.png");
+  });
+
+  test("cheapest missing puts the cheapest printings first", async ({ page }) => {
+    await installSet(page, 12);
+    await openV2(page, ROUTE);
+    await expect(page.getByRole("heading", { name: "Page 2", level: 2 })).toBeVisible();
+    await page.getByRole("button", { name: "Cheapest missing" }).click();
+    await expect(page.getByTestId("filtered-count")).toBeVisible();
+    await stabiliseForSnapshot(page);
+    await expect(page.getByRole("main")).toHaveScreenshot("set-cards-cheapest.png");
   });
 
   test("a chase goal that cannot be saved", async ({ page }) => {
