@@ -18,7 +18,21 @@ import {
   type WaitingSources,
 } from "./shopping.ts";
 import { holdShoppingMemory, readShoppingMemory } from "./shoppingMemory.ts";
+import { shoppingCsvFileName, shoppingToCsv } from "./shoppingCsv.ts";
 import styles from "./wantlist.module.css";
+
+/** BOM first so Excel reads it as UTF-8, as for the owned-cards file. */
+function downloadCsv(list: ShoppingList): void {
+  const blob = new Blob(["﻿" + shoppingToCsv(list)], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = shoppingCsvFileName(new Date());
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
 /**
  * The Want list as something to shop from: most expensive first, tick what you
@@ -110,7 +124,11 @@ export function ShoppingView({
           <Chip onPress={() => void copyList()}>
             {copy === "copied" ? "Shopping list copied" : "Copy shopping list"}
           </Chip>
+          <Chip onPress={() => downloadCsv(list)}>Download CSV</Chip>
         </div>
+      ) : null}
+      {canCopy && count > 0 && notLoaded.length > 0 ? (
+        <p className={styles.meta}>Partial list: {notLoaded.join(", ")} could not be loaded</p>
       ) : null}
       {copy === "failed" ? (
         <div role="alert">
