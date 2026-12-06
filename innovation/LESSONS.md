@@ -19,6 +19,7 @@ protected, so Ve merges it.
 
 ## Lessons
 
+- 2026-12-06 [pages] A merge to main can get no Pages run for 25 minutes; deploy.ps1 then times out and reverts. The change is fine, so retry the build later.
 - 2026-12-05 [deploy] A non-ASCII -ExpectString (middle dot) is read back garbled from the gate record, so merge-pr refuses it: use ASCII.
 - 2026-12-05 [tests] stabiliseForSnapshot waits for network idle and hides volatile controls: with a held request, reach idle before holding, and click first.
 - 2026-12-05 [deploy] merge-pr refuses a deploy string other than the one test-gate verified: put the exact string passed to test-gate -ExpectString in the Plan comment.
