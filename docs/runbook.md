@@ -212,6 +212,7 @@ on the same checkout:
 - Funnel `:8443` sends the eight `OWNER_PATH_PREFIXES` (`server/roles.ts`) to
   `http://127.0.0.1:8787<prefix>` (the target repeats the prefix, because `--set-path` strips it),
   and everything else (`/`) to 8789. Changing that list in code needs the Funnel mounts changed too.
+- Cloudflare edge `https://cards.common-v.com` (draft, same split, Funnel stays as rollback): `docs/edge-contract.md`.
 
 Rules that follow:
 

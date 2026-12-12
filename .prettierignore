@@ -22,3 +22,5 @@ public/card-index/
 # Vendored from vekbui96/homelab (scripts/sync-ps-service-ops.ps1); its own CI checks the style and a
 # drift check (server/psServiceOps.test.ts) refuses hand edits.
 vendor
+# Shared with homelab and solid-website-api and kept byte-identical; homelab is the source.
+docs/edge-contract.md
