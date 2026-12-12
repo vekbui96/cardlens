@@ -115,3 +115,27 @@ this compose file with empty volumes. It checks:
 On `main` it pushes `:<sha>` and `:latest`. **The repo is public, so the GHCR package comes out
 public.** The image holds no secret, but set the package private if wanted (GitHub → the package →
 Package settings → Change visibility).
+
+## docker-host VM (cutover script)
+
+The move into Ve's docker-host VM is scripted in the plans repo:
+`plans/2026-12-02-server-architecture/phase3/cutover-cardlens.ps1` (dry run by default; `-Apply`,
+`-Rollback`, `-VerifyOnly`, `-Redeploy`). The shape while the front doors still end on Windows:
+
+- Stack `/srv/stacks/cardlens` = `compose.yaml` + `compose.vm.yaml` (this folder) + `stack.env`
+  (`TAG`, `CARDLENS_OWNER_BIND=192.168.250.10`, `CARDLENS_OWNER_PORT=8787`,
+  `CARDLENS_PUBLIC_BIND=192.168.250.10`, `CARDLENS_PUBLIC_PORT=8789`,
+  `CARD_INDEX_HOST_DIR=/srv/data/recognition/index`, the copy recognition already serves).
+- The host keeps `127.0.0.1:8787` (owner) and `127.0.0.1:8789` (public) as `netsh portproxy`
+  listeners to the VM, so Funnel :8443 and the `cards.common-v.com` bridge (18787/18789 ->
+  127.0.0.1) change nothing. Both env files set `TRUSTED_PROXIES=loopback,192.168.250.1`.
+- The owner reaches recognition as `http://recognition:8200` on `recognition_internal`, Mault at
+  `http://192.168.250.10:3001`, and the Target bot (stays on Windows, 127.0.0.1:8788) through a
+  host bridge `TARGET_BOT_URL=http://192.168.250.1:18788` (portproxy + a firewall rule from
+  192.168.250.10 only).
+- Server deploys after the move go through the script's `-Redeploy` (image built in the VM from
+  `git archive <sha>`, owner first, then public), not `Restart-Service`: the NSSM services stay
+  stopped and Disabled for the two-week rollback window.
+- Later (after the window): Caddy routes `cards.` straight to the containers (public is already on
+  `edge` as `cardlens-public`; the owner joins `edge` as `cardlens-owner`), both add Caddy
+  (`172.30.0.10`) to `TRUSTED_PROXIES`, and the bridges 18787/18789 go. That is a homelab change.

@@ -3,12 +3,12 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BinderImageStore } from "./binderImages.ts";
 import { BinderStore } from "./binderStore.ts";
 import { CardIndexLookup } from "./cardIndexLookup.ts";
 import { CollectionStore } from "./collectionStore.ts";
-import { createApp } from "./index.ts";
+import { type AppOptions, createApp } from "./index.ts";
 import { MaultClient } from "./mault.ts";
 import { MetricsStore } from "./metricsStore.ts";
 import { PrintingsStore } from "./printingsStore.ts";
@@ -62,6 +62,34 @@ describe("TRUSTED_PROXIES", () => {
     expect(trustProxy({ TRUSTED_PROXIES: "loopback, 172.30.0.10" })).toBe("loopback,172.30.0.10");
     expect(() => trustProxy({ TRUSTED_PROXIES: "true" })).toThrow(/TRUSTED_PROXIES/);
     expect(() => trustProxy({ TRUSTED_PROXIES: "loopback,*" })).toThrow(/TRUSTED_PROXIES/);
+  });
+
+  // In the docker-host VM the container sees Funnel's and Caddy's requests from the host
+  // portproxy (192.168.250.1), not loopback: the app itself must apply the list, not only parse it.
+  type TrustFn = (addr: string, hop: number) => boolean;
+  const trustFn = (app: ReturnType<typeof createApp>) => app.get("trust proxy fn") as TrustFn;
+
+  it("is applied by createApp: loopback by default, the listed proxies when set", () => {
+    const plain = trustFn(build("owner"));
+    expect(plain("127.0.0.1", 0)).toBe(true);
+    expect(plain("192.168.250.1", 0)).toBe(false);
+    const listed = trustFn(build("owner", { trustProxy: "loopback,192.168.250.1" }));
+    expect(listed("192.168.250.1", 0)).toBe(true);
+    expect(listed("172.30.0.5", 0)).toBe(false);
+  });
+
+  it("comes from the TRUSTED_PROXIES environment variable when the server starts", async () => {
+    vi.stubEnv("TRUSTED_PROXIES", "loopback,192.168.250.1");
+    vi.resetModules();
+    try {
+      const fresh = (await import("./index.ts")) as typeof import("./index.ts");
+      const app = build("public", {}, fresh.createApp);
+      expect(trustFn(app)("192.168.250.1", 0)).toBe(true);
+      expect(trustFn(app)("10.0.0.7", 0)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 });
 
@@ -131,8 +159,8 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function build(role: ServerRole) {
-  return createApp(
+function build(role: ServerRole, extra: AppOptions = {}, make: typeof createApp = createApp) {
+  return make(
     new SessionStore(60_000),
     new CollectionStore(join(dir, "collection.json")),
     new PrintingsStore(join(dir, "printings")),
@@ -149,7 +177,7 @@ function build(role: ServerRole) {
       collectionGuid: "",
     }),
     new ValueHistoryStore(join(dir, "value-history.json")),
-    { role, collectionToken: TOKEN, targetToken: TARGET },
+    { role, collectionToken: TOKEN, targetToken: TARGET, ...extra },
   );
 }
 
