@@ -167,6 +167,8 @@ export interface AppOptions {
   role?: ServerRole;
   collectionToken?: string;
   targetToken?: string;
+  /** Express `trust proxy` (security.ts trustProxy). Default: TRUSTED_PROXIES, else loopback. */
+  trustProxy?: string;
 }
 
 export function createApp(
@@ -196,9 +198,10 @@ export function createApp(
   const unmounted: IRouter = express.Router();
   const pub: IRouter = mounts.publicOnly ? app : unmounted;
   const own: IRouter = mounts.owner ? app : unmounted;
-  // Loopback only (security.ts TRUST_PROXY): Funnel's X-Forwarded-For is
-  // believed, a client's own is not, so it cannot choose its rate-limit bucket.
-  app.set("trust proxy", TRUST_PROXY);
+  // Loopback unless TRUSTED_PROXIES names more (a container behind the host portproxy or Caddy):
+  // a listed proxy's X-Forwarded-For is believed, a client's own is not, so it cannot choose
+  // its rate-limit bucket.
+  app.set("trust proxy", options.trustProxy ?? TRUST_PROXY);
   // 8kb suits the companion relay, but a full collection sync is a few thousand
   // rows; the route-level row cap is the real bound.
   app.use(express.json({ limit: "4mb" }));
