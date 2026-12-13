@@ -19,7 +19,7 @@ protected, so Ve merges it.
 
 ## Lessons
 
-- 2026-12-03 [docker] Docker Desktop is gone from server-pc: visual baselines run on the docker-host VM through DOCKER_HOST=ssh://docker-host (update-snapshots.ps1 sets it).
+- 2026-12-12 [docker] Visual baselines run through the docker-host snapshot runner (a forced-command key; update-snapshots.ps1 sets it up). The loop has no Docker engine and no VM shell: do not try DOCKER_HOST or ssh docker-host.
 - 2026-12-03 [sqlite] The live cardlens store is SQLite (cardlens.db): a data snapshot is a VACUUM INTO copy, never a file copy of a database that is open.
 - 2026-12-03 [pages] A static-only Pages change (no JS or CSS string) is verified by comparing the served bytes of the changed file, not by a string in the bundle.
 - 2026-12-03 [guard] The guard once refused git commands because a rule meant for "set" commands matched a branch name ending in "set": when an ordinary git command is blocked, check the branch name first.
