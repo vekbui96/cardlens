@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import styles from "./primitives.module.css";
 import { Panel } from "./surfaces.tsx";
-import { Stack } from "./layout.tsx";
+import { Stack, cx } from "./layout.tsx";
 
 interface ErrorNoticeProps {
   /** What failed, in a sentence or two. Never blames the person's input. */
@@ -70,7 +70,7 @@ export function ErrorNotice({
       <div>
         <button
           type="button"
-          className={styles.noticeRetry}
+          className={cx("ui-button ui-button--primary", busy && styles.noticeRetryBusy)}
           onClick={busy ? undefined : onRetry}
           aria-disabled={busy || undefined}
         >

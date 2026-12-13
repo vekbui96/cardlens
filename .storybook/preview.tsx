@@ -1,6 +1,7 @@
 import { useLayoutEffect, type ReactNode } from "react";
 import type { Decorator, Preview } from "@storybook/react-vite";
 import "../src/styles/global.css";
+import "../src/v2/designSystem.ts";
 import "../src/v2/tokens.css";
 import "../src/v2/shell/reset.css";
 import { blockNetwork } from "../src/stories/network.ts";

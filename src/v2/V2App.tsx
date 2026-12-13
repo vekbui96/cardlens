@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import "./designSystem.ts";
 import "./tokens.css";
 import "./shell/reset.css";
 import { V2Shell } from "./shell/V2Shell.tsx";

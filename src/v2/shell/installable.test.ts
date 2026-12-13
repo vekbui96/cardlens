@@ -26,6 +26,21 @@ const indexHtml = String(ROOT_FILES["../../../index.html"] ?? "");
 const manifestRaw = String(PUBLIC_TEXT["../../../public/manifest.webmanifest"] ?? "");
 const shellCss = String(CSS["./V2Shell.module.css"] ?? "");
 const tokensCss = String(CSS["../tokens.css"] ?? "");
+/** v2's colours come from the design system's cardlens theme since 2026-12 (`src/v2/designSystem.ts`). */
+const THEME = import.meta.glob("../../../node_modules/@vekbui96/design-system/dist/themes/cardlens.css", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+const themeCss = String(Object.values(THEME)[0] ?? "");
+
+/** A custom property's value, following `var(--x)` aliases through tokens.css and the theme. */
+function resolveToken(name: string, depth = 0): string | undefined {
+  const re = new RegExp(`${name}:\\s*([^;]+);`);
+  const raw = (re.exec(tokensCss) ?? re.exec(themeCss))?.[1]?.trim();
+  const alias = /^var\((--[\w-]+)\)$/.exec(raw ?? "")?.[1];
+  return alias && depth < 5 ? resolveToken(alias, depth + 1) : raw;
+}
 
 interface ManifestIcon {
   src: string;
@@ -66,8 +81,10 @@ describe("the web app manifest", () => {
 
   it("uses the v2 colours, which are tokens, so it is checked against them", () => {
     const m = manifest();
-    const surface = /--v2-surface:\s*(#[0-9a-f]{6});/i.exec(tokensCss)?.[1];
-    const bg = /--v2-bg:\s*(#[0-9a-f]{6});/i.exec(tokensCss)?.[1];
+    expect(themeCss, "the design system's cardlens theme is installed").not.toBe("");
+    const surface = resolveToken("--v2-surface");
+    const bg = resolveToken("--v2-bg");
+    expect(surface).toMatch(/^#[0-9a-f]{6}$/i);
     expect(m.theme_color).toBe(surface);
     expect(m.background_color).toBe(bg);
   });

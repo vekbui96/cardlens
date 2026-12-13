@@ -92,6 +92,7 @@ Most of this was learned the hard way; the numbers and incident stories live in 
 
 ## Conventions
 
+- **v2 styling comes from the shared design system** (`@vekbui96/design-system`, pinned to a tag; `cardlens` theme). `src/v2/designSystem.ts` loads it for v2 only (never v1/glasses); `src/v2/tokens.css` maps `--v2-*` onto its roles and scale; Panel/Card/ErrorNotice wrap `ui-card`/`ui-button`. `npm run check:ds` (`test/design-system.test.mjs`, in verify and build) enforces it, with the documented exceptions and exact counts in `test/design-system.config.mjs`. Never restyle a `ui-*` class or add a colour locally: new roles go to the design system (Ve's repo, never the loop), then the pin moves. In CI the check fails when a newer design-system tag exists.
 - Screens own their `BackRow` and use `useBackableFocus`; `MenuRow` only inside `FocusList`, else `ToggleRow`.
 - Sets list in collector-number order (`byCollectorNumber`); numbers are strings (`101a`, `TG01`).
 - Storage reads are corruption-safe and migrate on read.

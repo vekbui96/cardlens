@@ -1,10 +1,20 @@
 /*
- * v2 design tokens.
+ * v2 design tokens: the `--v2-*` names every v2 screen uses.
  *
  * Scoped to `[data-ui="v2"]` rather than `:root` so that v1 and v2 can be
  * mounted in the same document without either bleeding into the other. That is
  * not hypothetical: the version switch lives in both shells, and a v1 page that
  * inherited v2's palette would be the first thing anyone saw after flipping.
+ *
+ * SINCE THE DESIGN SYSTEM (2026-12): the values come from the shared design
+ * system's `cardlens` theme and scale (`src/v2/designSystem.ts`). A `--v2-*`
+ * token here is an alias of a role (`--surface`), a scale step (`--space-4`)
+ * or, where the theme has no role for it, one of the cardlens theme's own
+ * primitives (`--ground-sunken`). The few values CardLens still owns (its
+ * compact type scale, 550 weight, card and pocket geometry, shell sizes, motion
+ * timings) are listed with a reason in `test/design-system.config.mjs`, and
+ * `test/design-system.test.mjs` fails on anything else. A colour never goes
+ * here: it goes into the design system (Ve's repo), then the pin moves.
  *
  * THIS IS THE ONLY FILE IN `src/v2/` ALLOWED TO CONTAIN A RAW VALUE.
  * `scripts/check-v2-tokens.mjs` enforces it, and `npm run verify` runs it.
@@ -17,43 +27,43 @@
  */
 [data-ui="v2"] {
   /* --- Surface ---------------------------------------------------------- */
-  --v2-bg: #0b0e14;
-  --v2-surface: #141922;
-  --v2-surface-raised: #1c2330;
-  --v2-surface-sunken: #080a0f;
-  --v2-border: #2a3444;
-  --v2-border-strong: #3d4a5e;
+  --v2-bg: var(--bg);
+  --v2-surface: var(--surface);
+  --v2-surface-raised: var(--surface-2);
+  --v2-surface-sunken: var(--ground-sunken);
+  --v2-border: var(--line);
+  --v2-border-strong: var(--edge-strong);
 
   /* --- Text ------------------------------------------------------------- */
-  --v2-fg: #eef2f7;
-  --v2-fg-muted: #9aa7b8;
-  --v2-fg-dim: #6b7787;
-  --v2-on-accent: #04121a;
+  --v2-fg: var(--text);
+  --v2-fg-muted: var(--text-muted);
+  --v2-fg-dim: var(--fg-dim);
+  --v2-on-accent: var(--on-accent);
 
   /* --- Accent ----------------------------------------------------------- */
-  --v2-accent: #4cc2ff;
-  --v2-accent-strong: #7ad4ff;
-  --v2-accent-dim: #1d3a4d;
+  --v2-accent: var(--accent);
+  --v2-accent-strong: var(--accent-hover);
+  --v2-accent-dim: var(--accent-soft);
 
   /* --- Semantic. Always paired with a word, never colour alone. ---------- */
-  --v2-price: #6ee7a8;
-  --v2-warn: #ffcf6b;
-  --v2-error: #ff7a7a;
-  --v2-gold: #f2c14e;
+  --v2-price: var(--ok);
+  --v2-warn: var(--warn);
+  --v2-error: var(--danger);
+  --v2-gold: var(--gold);
 
   /* --- Focus ------------------------------------------------------------ */
-  --v2-focus-ring: 2px solid var(--v2-accent-strong);
+  --v2-focus-ring: 2px solid var(--focus);
   --v2-focus-offset: 2px;
 
   /* --- Type ------------------------------------------------------------- */
-  --v2-font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --v2-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --v2-font: var(--font-sans);
+  --v2-font-mono: var(--font-mono);
   --v2-fs-display: 32px;
   --v2-fs-title: 24px;
-  --v2-fs-heading: 19px;
+  --v2-fs-heading: var(--text-md);
   --v2-fs-body: 15px;
   --v2-fs-small: 13px;
-  --v2-fs-pill: 14px;
+  --v2-fs-pill: var(--text-sm);
   --v2-fs-tiny: 11px;
 
   /*
@@ -70,44 +80,44 @@
    */
   --v2-fs-field: 16px;
   --v2-lh-tight: 1.2;
-  --v2-lh-body: 1.5;
-  --v2-fw-regular: 400;
+  --v2-lh-body: var(--leading-body);
+  --v2-fw-regular: var(--weight-regular);
   --v2-fw-medium: 550;
   --v2-fw-bold: 700;
 
   /* --- Space. A 4px grid; every gap in v2 is one of these. --------------- */
   --v2-space-0: 0px;
-  --v2-space-1: 4px;
-  --v2-space-2: 8px;
-  --v2-space-3: 12px;
-  --v2-space-4: 16px;
-  --v2-space-5: 24px;
-  --v2-space-6: 32px;
-  --v2-space-7: 48px;
+  --v2-space-1: var(--space-1);
+  --v2-space-2: var(--space-2);
+  --v2-space-3: var(--space-3);
+  --v2-space-4: var(--space-4);
+  --v2-space-5: var(--space-6);
+  --v2-space-6: var(--space-8);
+  --v2-space-7: var(--space-12);
 
   /* --- Line and target sizes -------------------------------------------- */
-  --v2-border-w: 1px;
+  --v2-border-w: var(--hairline);
   /*
    * The minimum interactive size. The reason is a thumb, so it does not shrink
    * on a wide window — a pointer hitting a 44px target has never been a problem.
    */
-  --v2-tap: 44px;
+  --v2-tap: var(--tap);
 
   /* --- Radius ----------------------------------------------------------- */
-  --v2-radius-sm: 6px;
-  --v2-radius: 10px;
+  --v2-radius-sm: var(--radius);
+  --v2-radius: var(--radius-lg);
   --v2-radius-lg: 16px;
-  --v2-radius-pill: 999px;
+  --v2-radius-pill: var(--radius-full);
 
   /* --- Elevation -------------------------------------------------------- */
-  --v2-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 12px rgb(0 0 0 / 30%);
+  --v2-shadow: var(--shadow-raised);
   --v2-shadow-lg: 0 8px 32px rgb(0 0 0 / 45%);
 
   /* The modal backdrop. A colour, so it belongs here and not in a component. */
-  --v2-scrim: rgb(0 0 0 / 55%);
+  --v2-scrim: var(--scrim);
 
   /* --- Motion ----------------------------------------------------------- */
-  --v2-ease: cubic-bezier(0.2, 0, 0, 1);
+  --v2-ease: var(--ease);
   --v2-dur-fast: 120ms;
   --v2-dur: 200ms;
   /* A loading shimmer is a slow idle loop, not a transition. */

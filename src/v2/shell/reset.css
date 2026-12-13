@@ -13,6 +13,20 @@
  * remembering not to send it.
  */
 
+/*
+ * The root size the design system's rem scale is written against.
+ *
+ * global.css sets `html { font-size: 22px }` for the glasses, and v2 never
+ * needed to undo it because v2 used no rem. The shared scale (`--space-4`,
+ * `--tap`, `--radius-lg`, ...) is in rem, so under 22px every space and tap
+ * target grew by 37%. 100% is the browser's own size (16px unless the person
+ * changed it), which is what every other site on the design system uses. Body
+ * text keeps its own size below.
+ */
+html[data-ui="v2"] {
+  font-size: 100%;
+}
+
 html[data-ui="v2"] body {
   display: block;
   align-items: initial;
