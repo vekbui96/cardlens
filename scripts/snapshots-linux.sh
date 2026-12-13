@@ -60,6 +60,32 @@ fi
 # (CLAUDE.md, the MSYS trap): off for this script.
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
+# Runner mode (the innovation loop on server-pc, since 2026-12-12): SNAPSHOT_RUNNER=<user>@<host> names a
+# forced-command SSH key on the docker-host VM (homelab hosts/server-pc/snapshot-runner/cardlens-snapshots)
+# that can only run this same Playwright container. The loop's reduced token can no longer read Ve's
+# docker-host key (root on the VM), so it does not get a Docker engine; it gets this one fixed job.
+# Same input (the repo without node_modules/dist/.git) and same output (the -linux.png baselines).
+if [[ -n "${SNAPSHOT_RUNNER:-}" ]]; then
+  : "${SNAPSHOT_RUNNER_KEY:?SNAPSHOT_RUNNER_KEY (private key path) is required}"
+  : "${SNAPSHOT_RUNNER_KNOWN_HOSTS:?SNAPSHOT_RUNNER_KNOWN_HOSTS is required}"
+  SSH_BIN="${SNAPSHOT_RUNNER_SSH:-ssh}"
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  echo "==> image: $IMAGE (runner: $SNAPSHOT_RUNNER)"
+  tar --exclude=./node_modules --exclude=./dist --exclude=./.git --exclude=./.claude/worktrees \
+    --transform 's,^\.,build,' -cf - . \
+    | "$SSH_BIN" -F none -i "$SNAPSHOT_RUNNER_KEY" -o IdentitiesOnly=yes \
+        -o "UserKnownHostsFile=$SNAPSHOT_RUNNER_KNOWN_HOSTS" -o StrictHostKeyChecking=yes -o BatchMode=yes \
+        -o ConnectTimeout=10 -o ServerAliveInterval=30 -o LogLevel=ERROR \
+        "$SNAPSHOT_RUNNER" run "${IMAGE#*:}" "$@" > "$tmp/out.tar"
+  mkdir -p "$OUT"
+  # Only <name>-snapshots/<file>-linux.png comes back; anything else in the archive is ignored.
+  tar -xf "$tmp/out.tar" -C "$OUT" --strip-components=1 --wildcards --no-wildcards-match-slash 'out/*-snapshots/*-linux.png'
+  echo "==> done. Linux baselines:"
+  ls -1 "$OUT"/*-snapshots/*-linux.png | sed 's/^/    /'
+  exit 0
+fi
+
 echo "==> image: $IMAGE (engine: ${DOCKER_HOST:-docker context $(docker context show 2>/dev/null || echo default)})"
 docker pull -q "$IMAGE"
 

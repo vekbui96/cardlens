@@ -62,8 +62,13 @@ $script:ApiPublicLocal    = 'http://127.0.0.1:8789'
 $script:StoreDbName       = 'cardlens.db'   # SQLite store (CARDLENS_STORE=sqlite); held open by the service(s)
 $script:ApiFunnel      = 'https://server-pc.tail0e4194.ts.net:8443'
 $script:RecognitionUrl = 'http://127.0.0.1:8200'
-# Docker engine for the Linux visual baselines (update-snapshots.ps1): the docker-host VM over SSH (alias in ~\.ssh\config).
-$script:SnapshotDockerHost = 'ssh://docker-host'
+# Linux visual baselines (update-snapshots.ps1): the docker-host VM's forced-command snapshot runner (homelab
+# hosts/server-pc/setup-snapshot-runner.ps1). That key can only run the pinned Playwright container. Ve's own
+# docker-host key (root on the VM) is unreadable to the reduced token since 2026-12-12 (protect-docker-host-key.ps1).
+$script:SnapshotRunner     = 'snapshots@192.168.250.10'
+$script:SnapshotRunnerKey  = Join-Path $env:USERPROFILE '.ssh\docker-host-snapshots_ed25519'
+$script:SnapshotKnownHosts = Join-Path $env:USERPROFILE '.ssh\known_hosts_docker-host'
+$script:SnapshotSshExe     = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
 $script:DeployTaskName = 'innovation-loop-cardlens-deploy'
 $script:RequestPath    = Join-Path $script:LoopHome 'elevated\request.json'
 $script:ResultDir      = Join-Path $script:ElevHome 'results'
@@ -264,6 +269,51 @@ function Start-ReducedAndWait {
         return @{ TimedOut = $false; ExitCode = [int]$code; Pid = $childPid; Token = $state }
     } finally { [InnovationLoopLowRights]::CloseProcess($h) }
 }
+# Files the loops' reduced token must NOT be able to read. 2026-12-12: Ve's docker-host key is ve@docker-host =
+# docker group + passwordless sudo = root on the VM, and the reduced token (same user SID, Medium integrity) could
+# open it. It is protected by a High mandatory label with no-read-up (homelab hosts/server-pc/
+# protect-docker-host-key.ps1; a deny ACE cannot separate the reduced token from full ones). A file that does not
+# exist is reported as absent and passes. Same as kit 1.3.0 lib.ps1 (cardlens keeps its own lib.ps1). Add a path here when another key or secret file must stay out of reach.
+$script:ReducedTokenDenyRead = @(
+    (Join-Path $env:USERPROFILE '.ssh\docker-host_ed25519')
+)
+# Tries to open each path for read under the reduced token: directly when this process already holds it (the
+# selftest run under the reduced token by test-loops.ps1), else from a reduced child (LowRights.cs, the launcher's
+# exact token). Returns @{ Ok = $true|$false; Line = 'reduced-token reads: <path>=denied|READABLE|absent ...' }.
+# Ok is false when any path is READABLE or the probe itself fails (fail closed).
+function Test-ReducedTokenDenyRead {
+    param([string[]]$Paths = $script:ReducedTokenDenyRead)
+    $probe = {
+        param([string[]]$P)
+        $o = @()
+        foreach ($x in $P) {
+            if (-not (Test-Path -LiteralPath $x)) { $o += "$x=absent"; continue }
+            try { $f = [IO.File]::Open($x, 'Open', 'Read', 'ReadWrite'); $f.Close(); $o += "$x=READABLE" } catch { $o += "$x=denied" }
+        }
+        return ($o -join ' | ')
+    }
+    try {
+        if (Test-TokenReduced (Get-TokenState)) { $res = & $probe $Paths }
+        else {
+            $work = Join-Path $env:TEMP ('loop-deny-read-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            New-Item -ItemType Directory -Force -Path $work | Out-Null
+            try {
+                $child = Join-Path $work 'probe.ps1'; $out = Join-Path $work 'out.txt'
+                $body = "param([string]`$Out)`r`n`$p = @(" + (($Paths | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ', ') + ")`r`n" +
+                    "`$r = & {" + $probe.ToString() + "} `$p`r`n[IO.File]::WriteAllText(`$Out, `$r)`r`n"
+                [IO.File]::WriteAllText($child, $body, (New-Object System.Text.UTF8Encoding $false))
+                $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+                $w = Start-ReducedAndWait -File $ps -ArgumentString ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Out "{1}"' -f $child, $out) -WorkDir $work -StdOut (Join-Path $work 'so.txt') -StdErr (Join-Path $work 'se.txt') -TimeoutMinutes 2
+                if ($w.TimedOut -or -not (Test-Path -LiteralPath $out)) { return @{ Ok = $false; Line = "reduced-token reads: probe failed (timed out=$($w.TimedOut), exit $($w.ExitCode))" } }
+                $res = [IO.File]::ReadAllText($out)
+            } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    } catch { return @{ Ok = $false; Line = "reduced-token reads: probe failed: $_" } }
+    # Fail closed: every existing path must be reported, explicitly, as denied.
+    $ok = ($res -notmatch '=READABLE') -and -not @($Paths | Where-Object { (Test-Path -LiteralPath $_) -and -not "$res".Contains("$_=denied") }).Count
+    return @{ Ok = $ok; Line = "reduced-token reads: $res" }
+}
+
 # Plain HTTP GET/HEAD that never throws on 4xx/5xx. The loop never sends anything but GET/HEAD to prod.
 function Invoke-Http {
     param([string]$Url, [ValidateSet('GET', 'HEAD')][string]$Method = 'GET', [int]$TimeoutSec = 30)

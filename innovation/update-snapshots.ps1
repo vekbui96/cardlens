@@ -20,11 +20,12 @@
   on another screen still fails CI. Without -Specs every baseline is regenerated (shared UI: tokens, shell,
   components used on many screens).
 
-  Docker engine (2026-12-02): the docker-host VM over SSH (DOCKER_HOST=ssh://docker-host, $script:SnapshotDockerHost
-  in lib.ps1; key and known_hosts from ~\.ssh\config, readable by VeBui's reduced token). Docker Desktop on server-pc
-  was stopped when Mault moved to the VM and is being removed, and its pipe is what #384/#385 failed on. The script
-  streams the repo in with `docker cp` (no bind mounts), so a remote engine works; the container is capped at
-  2 CPUs / 3 GB so the VM's services keep room.
+  Where it runs (2026-12-12): the docker-host VM's snapshot runner, a forced-command SSH key
+  ($script:SnapshotRunnerKey -> $script:SnapshotRunner, homelab hosts/server-pc/setup-snapshot-runner.ps1) that can
+  only run the pinned Playwright container (capped at 2 CPUs / 3 GB, one run at a time) on the repo streamed in on
+  stdin, and sends back only the -linux.png baselines. Until 2026-12-12 this used DOCKER_HOST=ssh://docker-host with
+  Ve's docker-host key, i.e. root on the VM from the reduced-token session; that key is now unreadable below High
+  integrity (homelab protect-docker-host-key.ps1), so the loop has no Docker engine, only this one job.
 #>
 [CmdletBinding()]
 param([string]$Issue = 'adhoc', [string]$RepoPath = '', [string]$Specs = '')
@@ -46,11 +47,15 @@ try {
     if ($specList.Count -gt 0) { Write-Log "regenerating only: $($specList -join ', ') (CI's visual job still compares every baseline)" } else { Write-Log 'regenerating every baseline' }
     $bash = 'C:\Program Files\Git\bin\bash.exe'
     if (-not (Test-Path -LiteralPath $bash)) { throw "no $bash" }
-    $savedHost = $env:DOCKER_HOST
-    $env:DOCKER_HOST = $script:SnapshotDockerHost
-    $d = Invoke-Native -File 'docker' -Arguments @('version', '--format', '{{.Server.Version}}') -AllowFail -Quiet
-    if ($d.Code -ne 0) { throw "docker engine $($script:SnapshotDockerHost) is not reachable for this user (docker-host VM up? ssh docker-host works?): $(@($d.Output) | Select-Object -Last 1)" }
-    Write-Log "docker engine: $($script:SnapshotDockerHost) (server $(@($d.Output) | Select-Object -Last 1))"
+    if (-not (Test-Path -LiteralPath $script:SnapshotRunnerKey)) { throw "no snapshot runner key $($script:SnapshotRunnerKey) (homelab hosts/server-pc/setup-snapshot-runner.ps1 -Apply)" }
+    $d = Invoke-Native -File $script:SnapshotSshExe -Arguments @('-F', 'none', '-i', $script:SnapshotRunnerKey, '-o', 'IdentitiesOnly=yes', '-o', "UserKnownHostsFile=$($script:SnapshotKnownHosts)", '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'LogLevel=ERROR', $script:SnapshotRunner, 'probe') -AllowFail -Quiet
+    if ($d.Code -ne 0 -or "$(@($d.Output) | Select-Object -Last 1)" -notmatch 'RUNNER OK') { throw "snapshot runner $($script:SnapshotRunner) is not reachable (docker-host VM up? runner installed?): $(@($d.Output) | Select-Object -Last 1)" }
+    Write-Log "snapshot runner: $($script:SnapshotRunner) ($(@($d.Output) | Select-Object -Last 1))"
+    $savedRunner = @{ SNAPSHOT_RUNNER = $env:SNAPSHOT_RUNNER; SNAPSHOT_RUNNER_KEY = $env:SNAPSHOT_RUNNER_KEY; SNAPSHOT_RUNNER_KNOWN_HOSTS = $env:SNAPSHOT_RUNNER_KNOWN_HOSTS; SNAPSHOT_RUNNER_SSH = $env:SNAPSHOT_RUNNER_SSH }
+    $env:SNAPSHOT_RUNNER = $script:SnapshotRunner
+    $env:SNAPSHOT_RUNNER_KEY = $script:SnapshotRunnerKey.Replace('\', '/')
+    $env:SNAPSHOT_RUNNER_KNOWN_HOSTS = $script:SnapshotKnownHosts.Replace('\', '/')
+    $env:SNAPSHOT_RUNNER_SSH = $script:SnapshotSshExe.Replace('\', '/')
     # MSYS path conversion OFF for this call (bash and the docker.exe it starts inherit it). Without it Git's
     # bash rewrote `-w /build` into `C:/Program Files/Git/build` and the `-v <pwd>/e2e/v2:/out` mount into a
     # `...;C` path list, so docker refused before running anything (#12, #22). Docker Desktop takes the
@@ -68,7 +73,7 @@ try {
         try { $r = Invoke-Native -File $bash -Arguments (@('scripts/snapshots-linux.sh') + $specList) -WorkDir $full -AllowFail -Quiet }
         finally { if ($lk.Code -eq 0) { $null = Invoke-Native -File $script:NodeExe -Arguments @("$PSScriptRoot\browser-lock.mjs", 'release', '--owner-pid', "$PID") -AllowFail -Quiet } }
     } finally {
-        if ($null -eq $savedHost) { Remove-Item -LiteralPath 'env:DOCKER_HOST' -ErrorAction SilentlyContinue } else { $env:DOCKER_HOST = $savedHost }
+        foreach ($k in @($savedRunner.Keys)) { if ($null -eq $savedRunner[$k]) { Remove-Item -LiteralPath "env:$k" -ErrorAction SilentlyContinue } else { Set-Item -LiteralPath "env:$k" -Value $savedRunner[$k] } }
         foreach ($k in @($savedConv.Keys)) { if ($null -eq $savedConv[$k]) { Remove-Item -LiteralPath "env:$k" -ErrorAction SilentlyContinue } else { Set-Item -LiteralPath "env:$k" -Value $savedConv[$k] } }
     }
     foreach ($l in @($r.Output | Select-Object -Last 30)) { Write-Log "  $l" }

@@ -1,6 +1,6 @@
 {
   "kit": "innovation-loop-kit",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "source": "~\\.claude\\skills\\loop-scaffold\\kit on server-pc (moves to vekbui96/homelab loop-kit/)",
   "hash": "sha256 of the file text with CRLF normalized to LF",
   "note": "Files listed here are owned by the kit: never edit them in this repo. Change the kit, release, then sync-kit.ps1. Files not listed are this loop's own.",

@@ -230,6 +230,10 @@ $script:LookHours = [double]0; if ($script:Policy.Enabled -and $script:Policy.PS
 
 if ($SelfTest) {
     Write-Log "selftest: elevated=$(Test-IsElevated) (run this from a NORMAL PowerShell to prove the non-elevated trigger)"
+    # Kit 1.3.0: the reduced token must not read the protected secret files (lib.ps1 $script:ReducedTokenDenyRead).
+    $denyRead = Test-ReducedTokenDenyRead
+    Write-Log "selftest: $($denyRead.Line)" $(if ($denyRead.Ok) { 'INFO' } else { 'ERROR' })
+    if (-not $denyRead.Ok) { Write-Output "SELFTEST FAILED reduced token can read a protected file: $($denyRead.Line) (fix: homelab hosts\server-pc\protect-docker-host-key.ps1 -Apply)"; exit 1 }
     $stale = @()
     foreach ($f in $script:ElevatedFiles) {
         $a = Join-Path $ScriptsDir $f; $b = Join-Path $script:ElevHome "bin\$f"
