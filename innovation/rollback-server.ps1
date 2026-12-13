@@ -16,12 +16,20 @@
   schema change (server/sqlite.ts is a protected path).
   The git revert on main is done by the non-elevated side (deploy.ps1 / rollback.ps1).
 
+  The record's route decides (deploy-server.ps1 "TWO HOMES"), and state.json must still agree, else human needed:
+    record cardlens = vm   nothing to restore when the redeploy was refused or failed before the containers were
+                           touched (installFailed) or already put the previous image back itself (vmSelfRestored);
+                           otherwise the pinned cutover-cardlens.ps1 -Redeploy -Commit <vmPrevSha> (from the record
+                           only). Then Test-Server -Vm. The live checkout is not moved.
+    record without it      the NSSM path below; refused if state.json now says cardlens = vm (or is unreadable).
+
 .EXIT CODES
   0 rolled back and verified | 1 precondition failed | 3 rollback or verification failed (human needed)
 #>
 [CmdletBinding()]
 param([switch]$DryRun)
 . "$PSScriptRoot\lib.ps1"
+. "$PSScriptRoot\server-vm.ps1"
 Start-ScriptLog 'rollback-server' -Dir (Join-Path $script:ElevHome 'logs')
 $stateFile = Join-Path $script:ElevHome 'state\server-last-deploy.json'
 $live = $script:LiveDir
@@ -32,6 +40,51 @@ try {
     if (-not $st) { throw "no $stateFile" }
     if ("$($st.prevSha)" -notmatch '^[0-9a-f]{40}$' -or "$($st.targetSha)" -notmatch '^[0-9a-f]{40}$') { throw 'state file has no valid prevSha/targetSha' }
     if ($st.status -eq 'rolled-back') { Write-Log 'state says this deploy was already rolled back; re-verifying only' }
+    $now = ''
+    try { $now = Get-CardlensHome } catch { throw "cannot tell where the cardlens server runs: $($_.Exception.Message)" }
+    $recVm = ("$($st.PSObject.Properties['cardlens'] | ForEach-Object { $_.Value })" -eq 'vm')
+    if ($recVm -and $now -ne 'vm') { throw "the deploy went to the docker-host VM but state.json now says cardlens = ${now}: not redeploying anywhere (human needed)" }
+    if (-not $recVm -and $now -eq 'vm') { throw 'the deploy went to the NSSM services but state.json now says cardlens = vm: not starting NSSM services (human needed)' }
+    if ($recVm) {
+        $prevVm = "$($st.vmPrevSha)"
+        $skip = [bool]($st.PSObject.Properties['installFailed'] -and $st.installFailed) -or [bool]($st.PSObject.Properties['vmSelfRestored'] -and $st.vmSelfRestored)
+        if (-not $skip -and $prevVm -cnotmatch '^[0-9a-f]{40}$') { throw 'no previous VM image recorded: restore by hand (cutover-cardlens.ps1 -Redeploy -Commit <sha>, or -Rollback to NSSM)' }
+        Write-Log "rollback (docker-host VM): target=$($st.targetSha) -> previous image $prevVm (issue $($st.issue), redeploy result $($st.vmRedeploy), database copy $($st.dbSnapshot))"
+    }
+} catch {
+    Write-Log "precondition failed: $_" 'ERROR'
+    Write-Output "ROLLBACK-SERVER PRECONDITION $_"
+    exit $script:EXIT_PRECONDITION
+}
+
+if ($recVm) {
+    if ($DryRun) { Write-Output 'ROLLBACK-SERVER DRYRUN OK'; exit $script:EXIT_OK }
+    try {
+        if ($st.PSObject.Properties['installFailed'] -and $st.installFailed) { Write-Log 'the VM redeploy changed nothing: no restore needed, verifying' }
+        elseif ($st.PSObject.Properties['vmSelfRestored'] -and $st.vmSelfRestored) { Write-Log 'the VM redeploy already put the previous image back: verifying only' }
+        else {
+            Write-Log "restoring the VM to $prevVm"
+            $r = Invoke-CardlensRedeploy -Sha $prevVm
+            if ($r.Outcome -ne 'pass') { throw "redeploy of the previous image $prevVm ended '$($r.Outcome)': $($r.Summary)" }
+        }
+        Start-Sleep -Seconds 5
+        if (-not (Test-Server -Vm)) { throw 'restored server failed verification' }
+    } catch {
+        Write-Log "ROLLBACK FAILED: $_ (database copy: $($st.dbSnapshot); by hand: cutover-cardlens.ps1 -VerifyOnly / -Redeploy -Commit <sha> / -Rollback)" 'ERROR'
+        $st | Add-Member -NotePropertyName status -NotePropertyValue 'rollback-failed' -Force
+        Save-JsonFile -Path $stateFile -Object $st
+        Write-Output "ROLLBACK-SERVER FAILED $_"
+        exit $script:EXIT_ROLLBACK_FAILED
+    }
+    $st | Add-Member -NotePropertyName status -NotePropertyValue 'rolled-back' -Force
+    $st | Add-Member -NotePropertyName rolledBackUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
+    Save-JsonFile -Path $stateFile -Object $st
+    Write-Log "ROLLBACK complete: the docker-host VM serves $(if ($prevVm) { $prevVm } else { 'the previous image' })"
+    Write-Output "ROLLBACK-SERVER OK $prevVm"
+    exit $script:EXIT_OK
+}
+
+try {
     $head = Get-GitValue -Repo $live -Arguments @('rev-parse', 'HEAD')
     if ($head -ne $st.targetSha -and $head -ne $st.prevSha) { throw "live HEAD $head is neither the recorded target $($st.targetSha) nor prev $($st.prevSha); refusing" }
     $layout = "$($st.layout)"
