@@ -64,7 +64,9 @@ are handled by the cardlens agents outside the loop and never need an issue. You
    Palworld, OpenClaw/WSL, Tailscale/Funnel, the `recognition` service (`D:\services\recognition`, not in
    git), the `cardlens-backup` task, NSSM, `D:\projects\.server-setup`, `D:\projects\*` checkouts (Ve's
    work; you work only in CLONE), `D:\services\*` (except reading `D:\services\logs\cardlens*`),
-   `innovation/`, `.claude/`, `.github/`, scheduled tasks, services, firewall, registry.
+   `innovation/`, `.claude/`, `.github/`, scheduled tasks, services, firewall, registry, the docker-host VM
+   (`docker-host`, `D:\vms`, `192.168.250.*`; the cardlens containers there are deployed only by the elevated
+   task; update-snapshots.ps1 uses the VM's Docker engine for you).
 8. **Out of scope for building** (a proposal touching any of these is marked "Manual / needs Ve" and is
    never built or deployed by you; `merge-pr.ps1` refuses such PRs anyway): the recognition service and
    card index (`public/card-index/*`, `scripts/build-card-index.mjs`, index rebuilds); the scanner gate
@@ -76,7 +78,8 @@ are handled by the cardlens agents outside the loop and never need an issue. You
    cannot be rolled back, older code refuses a newer schema); the public/owner role split and request
    security (`server/roles.ts`, `server/security.ts`); cache version bumps (`src/storage/caches.ts`: each bump costs 120-295
    upstream calls per set); secrets / `.env` / NSSM env (needs `04-install-services.ps1`); Funnel; CORS
-   (`ALLOWED_ORIGINS`, `CORS_STRICT`); deploy config (`render.yaml`, `netlify.toml`, `vercel.json`); the e2e
+   (`ALLOWED_ORIGINS`, `CORS_STRICT`); deploy config (`render.yaml`, `netlify.toml`, `vercel.json`) and the
+   container image the docker-host VM runs (`Dockerfile`, `.dockerignore`, `deploy/**`); the e2e
    config `playwright.config.ts` (its scratch-data paths protect live data); CI and the loop itself.
 9. **Git.** Never force-push, never rewrite history, never push to `main` (main changes only through
    `merge-pr.ps1`; reverts only through `deploy.ps1` / `rollback.ps1`). No `git worktree`. A proposal or

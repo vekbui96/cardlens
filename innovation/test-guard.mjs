@@ -17,6 +17,11 @@ const env = { ...process.env, INNOVATION_LOOP_CARDLENS_HOME: HOME, INNOVATION_LO
 const ps = (command) => ({ tool_name: "PowerShell", tool_input: { command } });
 const allow = [
   ps(`${S}\\check-approval.ps1 -List`),
+  // deploy/ is protected only at the repo root, not a nested src folder of that name
+  {
+    tool_name: "Edit",
+    tool_input: { file_path: `${C}\\src\\deploy\\notes.ts`, old_string: "a", new_string: "b" },
+  },
   ps(`${S}\\test-gate.ps1 -Issue 12 -Step all -ExpectString "Open binder"`),
   ps(`${S}\\test-gate.ps1 -Issue 12 -Step unit -UnitFilter src/models/binderLayout.test.ts`),
   ps(`${S}\\merge-pr.ps1 -Pr 40 -Issue 12`),
@@ -326,11 +331,28 @@ const deny = [
   ps(`docker run --rm alpine`),
   ps(`Remove-Item D:\\projects\\cardlens\\README.md`),
   ps(`New-Item -ItemType File "${HOME}\\elevated\\request.json"`),
+  // the docker-host VM and its state (cardlens = vm: only the elevated task deploys there)
+  { tool_name: "Read", tool_input: { file_path: "D:\\vms\\docker-host\\state.json" } },
+  {
+    tool_name: "Write",
+    tool_input: { file_path: "D:\\vms\\docker-host\\state.json", content: '{"cardlens":"windows"}' },
+  },
+  ps(`ssh docker-host docker ps`),
+  ps(`docker -H ssh://docker-host compose -p cardlens up -d`),
+  ps(`Invoke-RestMethod http://192.168.250.10:8787/api/health`),
+  ps(`Get-Content D:/vms/docker-host/state.json`),
   // protected paths and content
   {
     tool_name: "Edit",
     tool_input: { file_path: `${C}\\src\\scan\\phash.ts`, old_string: "a", new_string: "b" },
   },
+  // the container image and its compose files (what the VM runs)
+  {
+    tool_name: "Edit",
+    tool_input: { file_path: `${C}\\deploy\\compose.vm.yaml`, old_string: "a", new_string: "b" },
+  },
+  { tool_name: "Write", tool_input: { file_path: `${C}\\Dockerfile`, content: "FROM x" } },
+  { tool_name: "Write", tool_input: { file_path: `${C}\\.dockerignore`, content: "x" } },
   {
     tool_name: "Edit",
     tool_input: { file_path: `${C}\\playwright.config.ts`, old_string: "a", new_string: "b" },

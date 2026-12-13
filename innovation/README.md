@@ -626,9 +626,42 @@ limits per session kind are in `sessions.json` (`-Model` / `-MaxTurns` override 
 
 The loop task reads the scripts and `LOOP.md` from **this checkout**, so keep it on `main` and `git pull`
 to update the loop. The elevated task runs an **admin-only copy** of `lib.ps1`, `elevated-task.ps1`,
-`deploy-server.ps1` and `rollback-server.ps1`: after pulling changes to any of those, re-run
-`install-task.ps1 -ElevatedOnly` (elevated). Until you do, `run-loop.ps1` sees the copy differs and builds
-only front-end-only issues.
+`deploy-server.ps1`, `rollback-server.ps1` and `server-vm.ps1`: after pulling changes to any of those, re-run
+`install-task.ps1 -FilesOnly` (elevated; copies the files, no password, the task is unchanged) or
+`install-task.ps1 -ElevatedOnly` (elevated; also re-registers the deploy task and asks for the password).
+Until you do, `run-loop.ps1` sees the copy differs and builds only front-end-only issues.
+
+### Where the server runs: NSSM or the docker-host VM
+
+`D:\vms\docker-host\state.json` key `cardlens` decides the server route, once per deploy, and the deploy
+record keeps it so the rollback follows the same route (`lib.ps1` `Get-CardlensHome`; no file or key =
+`windows`; anything unreadable or unknown refuses the deploy):
+
+- **windows**: the NSSM services `cardlens` (+ `cardlens-public`), as described below (reset the live
+  checkout, `npm ci` when the lockfile changed, restart, verify with stable node pids). It is refused if the
+  `cardlens` service is Disabled (the move to the VM happened while state.json says otherwise).
+- **vm**: the containers in the docker-host VM behind the same `127.0.0.1:8787` / `8789` (netsh portproxy);
+  the NSSM services stay Disabled for the 2-week rollback. `server-vm.ps1` runs
+  `cutover-cardlens.ps1 -Redeploy -Commit <target>` (plans repo, phase3) from a **pinned, vendored copy**.
+  The script, `cardlens-vm-pull.ps1`, `cardlens-db.mjs` and the homelab `common.ps1` are each read once,
+  checked against the SHA-256 pins in `server-vm.ps1` and written into the admin-only
+  `C:\ProgramData\innovation-loop-cardlens\vendor\cardlens`, and only that copy runs. A pin mismatch refuses
+  the deploy (update the pins by PR, then `install-task.ps1 -FilesOnly`). It runs with `-Repo` = the live
+  checkout, which is fetched but never moved in this mode (it stays the code the NSSM services would run after
+  `cutover-cardlens.ps1 -Rollback`). TEMP and gh's config are in the elevated home, curl reads no rc file,
+  ssh reads no `~/.ssh/config` (`-F none`), and loop health is off. PREV is the VM's commit
+  (`state.json cardlensImage`, corrected by the script's own reading of the stack's TAG), which must be an
+  ancestor of the target: the VM never moves sideways or backwards. Preconditions also require both NSSM
+  services stopped and the target to carry `deploy/compose.yaml`, `deploy/compose.vm.yaml` and `Dockerfile`.
+  The script's pull just before the deploy is kept as `D:\services\backups\predeploy-<stamp>-vm.db`.
+  Result mapping: `CARDLENS REDEPLOY PASS` = swapped, then `Test-Server -Vm` (the split checks, NSSM
+  services must stay stopped, no pid watch); blockers / unreadable stack = nothing changed (exit 1);
+  `FAILED during pull|image|stack` = containers never touched (exit 4 after a verify); `FAILED during
+recreate|verify` + healthy restore = the script put the previous image back (exit 2 after a verify);
+  any restore marker or an unknown result = `rollback-server.ps1` redeploys the recorded previous commit,
+  and if that fails too, exit 3 (Ve). In vm mode `Get-LiveHead` (what the loop calls the live server) is
+  `cardlensImage`, and `Dockerfile` / `.dockerignore` / `deploy/**` (protected) count as live-affecting
+  in the merge gap.
 
 ## The elevation split
 

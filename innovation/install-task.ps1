@@ -12,7 +12,7 @@
                                        descriptor lets SERVER-PC\VeBui's NON-elevated token start (and read) it,
                                        nothing more. The loop starts it with `schtasks /run /tn <name>` from inside
                                        deploy.ps1 / rollback.ps1 / merge-pr.ps1 / run-loop.ps1 only.
-  3. Copies the elevated scripts (lib.ps1, elevated-task.ps1, deploy-server.ps1, rollback-server.ps1) into
+  3. Copies the elevated scripts (lib.ps1, elevated-task.ps1, deploy-server.ps1, rollback-server.ps1, server-vm.ps1) into
      C:\ProgramData\innovation-loop-cardlens\bin, and locks C:\ProgramData\innovation-loop-cardlens down to
      SYSTEM + Administrators (full) and Users (read/execute). The elevated task therefore never runs a file a
      non-elevated process can edit: changing what runs elevated needs this script, elevated, again.
@@ -29,6 +29,7 @@
 
   Enable the daily loop when ready:  Enable-ScheduledTask -TaskName innovation-loop-cardlens
   Enable the weekly review:          Enable-ScheduledTask -TaskName innovation-loop-cardlens-review
+  Refresh only the elevated copy:    .\install-task.ps1 -FilesOnly   (after a merged change to those scripts; no password)
   Remove everything:                 .\install-task.ps1 -Uninstall
 #>
 [CmdletBinding()]
@@ -38,6 +39,7 @@ param(
     [string]$ExtraArgs = '',     # e.g. '-ProposeOnly' for the first supervised week
     [switch]$Uninstall,
     [switch]$ElevatedOnly,       # only refresh the elevated copy + deploy task (after git pull)
+    [switch]$FilesOnly,          # only refresh the elevated copy (no task change, no password); the deploy task must exist
     [switch]$WithProductReview,  # also register the weekly product review task (disabled)
     [switch]$ProductReviewOnly,  # ONLY the weekly review task (+ the idempotent elevated refresh); the daily task is untouched
     [ValidateSet('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')][string]$ReviewDay = 'Sunday',
@@ -53,7 +55,7 @@ $DeployTask = 'innovation-loop-cardlens-deploy'
 $ReviewTask = 'innovation-loop-cardlens-review'
 $ElevHome = 'C:\ProgramData\innovation-loop-cardlens'   # must match lib.ps1 ElevHomeReal
 $Bin = Join-Path $ElevHome 'bin'
-$Files = @('lib.ps1', 'elevated-task.ps1', 'deploy-server.ps1', 'rollback-server.ps1')
+$Files = @('lib.ps1', 'elevated-task.ps1', 'deploy-server.ps1', 'rollback-server.ps1', 'server-vm.ps1')   # = lib.ps1 $script:ElevatedFiles
 # $PSScriptRoot is empty in param() defaults under `powershell -File` on PS 5.1, so resolve it here.
 $Here = $PSScriptRoot; if (-not $Here) { $Here = Split-Path -Parent $MyInvocation.MyCommand.Path }
 $RunLoop = Join-Path $Here 'run-loop.ps1'
@@ -88,6 +90,15 @@ Get-ChildItem -LiteralPath $ElevHome -Recurse | ForEach-Object {
 # empty, admin-owned git/npm config for the elevated side (lib.ps1 points GIT_CONFIG_GLOBAL / NPM_CONFIG_USERCONFIG here)
 foreach ($c in 'gitconfig', 'npmrc') { $p = Join-Path $ElevHome "config\$c"; if (-not (Test-Path -LiteralPath $p)) { [IO.File]::WriteAllText($p, '') } }
 Write-Host "copied $($Files -join ', ') to $Bin (Users: read/execute only)"
+
+# -FilesOnly: the deploy task's action is fixed (elevated-task.ps1 in $Bin), so refreshing what it runs needs no new
+# registration and no password. Refuses when the task is missing (run -ElevatedOnly then).
+if ($FilesOnly) {
+    if (-not (Get-ScheduledTask -TaskName $DeployTask -ErrorAction SilentlyContinue)) { throw "$DeployTask is not registered: run install-task.ps1 -ElevatedOnly (asks for the password)" }
+    foreach ($f in $Files) { if ((Get-FileHash -LiteralPath (Join-Path $Here $f)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $Bin $f)).Hash) { throw "$f in $Bin does not match this checkout after the copy" } }
+    Write-Host "FILES-ONLY OK: $Bin matches $Here ($DeployTask unchanged). Next, from a NORMAL PowerShell: run-loop.ps1 -SelfTest"
+    return
+}
 
 # Console prompt, not Get-Credential: this is often run over SSH, where no dialog can appear.
 $sec = Read-Host -AsSecureString "Password for $User (stored by Task Scheduler so the tasks run while logged off)"

@@ -32,6 +32,16 @@
   which layout is live (it only follows it).
   The git revert on main (so Pages rolls back too) is done by the non-elevated deploy.ps1 / rollback.ps1.
 
+  TWO HOMES. D:\vms\docker-host\state.json `cardlens` (lib.ps1 Get-CardlensHome; absent file or key = windows, anything
+  unreadable refuses) decides the route, once, at the start; it is recorded with PREV so the rollback follows it:
+    windows  the NSSM path above (refused if the cardlens service is Disabled: the cutover moved it, state says otherwise)
+    vm       server-vm.ps1: PREV = the VM's commit (state.json cardlensImage), which must be an ancestor of the target;
+             the pinned, vendored cutover-cardlens.ps1 -Redeploy -Commit <target> pulls a fresh database copy (kept as
+             predeploy-<stamp>-vm.db), builds, recreates owner then public, verifies, and restores the previous image
+             itself on failure; then Test-Server -Vm. The live checkout is fetched but never moved (it stays the code
+             the Disabled NSSM services would run after cutover-cardlens.ps1 -Rollback). No data zip / VACUUM INTO of
+             D:\services\data (frozen since the cutover). Exit codes as below (refused by the script = 1).
+
 .EXIT CODES
   0 deployed and verified (or already at target) | 1 precondition failed, nothing changed
   2 verification failed, rolled back | 3 verification failed AND rollback failed (human needed)
@@ -44,6 +54,7 @@ param(
     [switch]$DryRun
 )
 . "$PSScriptRoot\lib.ps1"
+. "$PSScriptRoot\server-vm.ps1"
 Start-ScriptLog 'deploy-server' -Dir (Join-Path $script:ElevHome 'logs')
 $stateFile = Join-Path $script:ElevHome 'state\server-last-deploy.json'
 $live = $script:LiveDir
@@ -52,9 +63,17 @@ try {
     if (-not (Test-IsElevated) -and -not $DryRun) { throw 'must run elevated (Restart-Service on a LocalSystem service)' }
     if ($TargetSha -notmatch '^[0-9a-f]{40}$') { throw "TargetSha must be a full 40-char sha" }
     if (-not (Test-Path -LiteralPath (Join-Path $live '.git'))) { throw "$live is not a git checkout" }
-    $layout = Get-ServerLayout
-    $services = @(Get-ServerServices -Layout $layout)
-    foreach ($s in $services) { $null = Get-Service -Name $s }
+    $where = ''
+    try { $where = Get-CardlensHome } catch { throw "cannot tell where the cardlens server runs: $($_.Exception.Message)" }
+    $vm = ($where -eq 'vm')
+    Write-Log "cardlens server home: $where (state.json cardlens)"
+    if ($vm) { $layout = 'vm'; $services = @() }
+    else {
+        $layout = Get-ServerLayout
+        $services = @(Get-ServerServices -Layout $layout)
+        foreach ($s in $services) { $null = Get-Service -Name $s }
+        if ("$((Get-Service -Name $script:ServiceName).StartType)" -eq 'Disabled') { throw "state.json says cardlens = windows but the $($script:ServiceName) service is Disabled (moved to the docker-host VM? cutover half done?): human needed" }
+    }
     $dirty = @((Invoke-Git -Repo $live -Arguments @('status', '--porcelain', '--untracked-files=no') -Quiet).Output | Where-Object { $_.Trim() })
     if ($dirty.Count -gt 0) { throw "live checkout has local changes: $($dirty -join '; ')" }
     Invoke-Git -Repo $live -Arguments @('fetch', 'origin', 'main', '--quiet') | Out-Null
@@ -64,6 +83,14 @@ try {
     $anc = Invoke-Git -Repo $live -Arguments @('merge-base', '--is-ancestor', $TargetSha, $originMain) -AllowFail -Quiet
     if ($anc.Code -ne 0) { throw "$TargetSha is not on origin/main ($originMain)" }
     $prev = Get-GitValue -Repo $live -Arguments @('rev-parse', 'HEAD')
+    $vmPrev = ''
+    if ($vm) {
+        # In the VM, what runs is the image's commit, not the live checkout (which the cutover left where it was).
+        $vmPrev = Get-VmImageSha
+        $why = Test-VmDeployPreconditions -Target $TargetSha -VmSha $vmPrev
+        if ($why) { throw $why }
+        $prev = $vmPrev
+    }
     if ($prev -eq $TargetSha) { Write-Log "live checkout already at $TargetSha; nothing to deploy"; Write-Output 'DEPLOY-SERVER OK (already at target)'; exit $script:EXIT_OK }
     $fwd = Invoke-Git -Repo $live -Arguments @('merge-base', '--is-ancestor', $prev, $TargetSha) -AllowFail -Quiet
     if ($fwd.Code -ne 0) { throw "live HEAD $prev is not an ancestor of $TargetSha; refusing to move the server sideways/backwards" }
@@ -78,7 +105,7 @@ try {
     if ($split.Inert.Count -gt 0) { Write-Log "protected but inert on this server (not refused): $($split.Inert -join ', ')" }
     if ($split.Block.Count -gt 0) { throw "changes protected paths that the server runs (manual / needs Ve): $($split.Block -join ', ')" }
     $lockChanged = @($changed | Where-Object { $_ -in @('package.json', 'package-lock.json') }).Count -gt 0
-    Write-Log "prev=$prev target=$TargetSha files=$($changed.Count) lockChanged=$lockChanged issue=$Issue layout=$layout services=$($services -join '+')"
+    Write-Log "prev=$prev target=$TargetSha files=$($changed.Count) lockChanged=$lockChanged issue=$Issue layout=$layout services=$(if ($vm) { 'docker-host VM (owner + public containers)' } else { $services -join '+' })"
     foreach ($c in $changed) { Write-Log "  changed: $c" }
 } catch {
     Write-Log "precondition failed: $_" 'ERROR'
@@ -86,7 +113,71 @@ try {
     exit $script:EXIT_PRECONDITION
 }
 
-if ($DryRun) { Write-Log 'DRY RUN: would snapshot data, reset, install if needed, restart and verify'; Write-Output 'DEPLOY-SERVER DRYRUN OK'; exit $script:EXIT_OK }
+if ($DryRun) {
+    if ($vm) { Write-Log "DRY RUN: would run the pinned cutover-cardlens.ps1 -Redeploy -Commit $TargetSha (VM $prev -> target) and verify" }
+    else { Write-Log 'DRY RUN: would snapshot data, reset, install if needed, restart and verify' }
+    Write-Output 'DEPLOY-SERVER DRYRUN OK'; exit $script:EXIT_OK
+}
+
+# ---- docker-host VM route (server-vm.ps1) ------------------------------------------------------------------
+if ($vm) {
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'; $t0 = Get-Date
+    $record = [ordered]@{ issue = $Issue; prevSha = $prev; targetSha = $TargetSha; lockChanged = $lockChanged; snapshot = $null; dbSnapshot = $null
+        layout = 'vm'; services = @(); cardlens = 'vm'; vmPrevSha = $vmPrev; startedUtc = [DateTime]::UtcNow.ToString('o'); status = 'started' }
+    Save-JsonFile -Path $stateFile -Object $record
+    $r = $null
+    try { $r = Invoke-CardlensRedeploy -Sha $TargetSha } catch { Write-Log "redeploy could not run: $_" 'ERROR'; $r = [pscustomobject]@{ Outcome = 'error'; ExitCode = -1; Previous = ''; Blockers = @(); Summary = "$_" } }
+    $record.vmRedeploy = $r.Outcome
+    if ($r.Previous) {
+        # The script's own reading of the VM's TAG (before it changed anything) beats state.json (user-writable).
+        $full = Resolve-ClonePrefix $r.Previous
+        if ($full -and $full -ne "$($record.vmPrevSha)") { Write-Log "previous VM image per the redeploy: $full (state.json said '$($record.vmPrevSha)')" 'WARN'; $record.vmPrevSha = $full }
+    }
+    if ($r.Outcome -ne 'refused') {
+        try { $record.dbSnapshot = Save-VmPredeployCopy -Stamp $stamp -Since $t0 } catch { Write-Log "could not keep the pre-deploy database copy: $_" 'WARN' }
+        foreach ($pat in 'predeploy-*.db') {
+            Get-ChildItem -LiteralPath $script:BackupDir -Filter $pat -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike 'predeploy-manual-*' } | Sort-Object Name -Descending | Select-Object -Skip 10 |
+                ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
+        }
+    }
+    Save-JsonFile -Path $stateFile -Object $record
+    $installFailed = $false
+    switch ($r.Outcome) {
+        'pass' {
+            Start-Sleep -Seconds 5
+            if (Test-Server -Vm) {
+                $record.status = 'deployed'; $record.finishedUtc = [DateTime]::UtcNow.ToString('o'); Save-JsonFile -Path $stateFile -Object $record
+                Write-Log "DEPLOYED and verified cardlens in the docker-host VM at $TargetSha (prev $($record.vmPrevSha))"
+                Write-Output "DEPLOY-SERVER OK $TargetSha"
+                exit $script:EXIT_OK
+            }
+            Write-Log 'the redeploy passed but the loop''s own verification failed' 'ERROR'
+        }
+        'refused' {
+            $record.status = 'refused'; $record.installFailed = $true; Save-JsonFile -Path $stateFile -Object $record
+            Write-Log "VM redeploy refused, nothing changed: $($r.Blockers -join '; ') $($r.Summary)" 'ERROR'
+            Write-Output "DEPLOY-SERVER PRECONDITION VM redeploy refused: $(@($r.Blockers) + @($r.Summary) | Where-Object { $_ } | Select-Object -First 2 | ForEach-Object { $_ })"
+            exit $script:EXIT_PRECONDITION
+        }
+        'build-failed' { $record.installFailed = $true; $installFailed = $true; Write-Log "VM pull/image/stack step failed before the containers were touched: $($r.Summary)" 'ERROR' }
+        'rolled-back' { $record.vmSelfRestored = $true; Write-Log "VM redeploy failed its checks; the script put the previous image back: $($r.Summary)" 'ERROR' }
+        'restore-failed' { Write-Log "VM redeploy failed AND its own restore is not healthy: $($r.Summary)" 'ERROR' }
+        default { Write-Log "VM redeploy ended without a known result (exit $($r.ExitCode)): $($r.Summary)" 'ERROR' }
+    }
+    $record.status = 'failed'; Save-JsonFile -Path $stateFile -Object $record
+    Write-Log 'deploy FAILED; rolling back' 'ERROR'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\rollback-server.ps1"
+    $rb = $LASTEXITCODE
+    if ($rb -eq 0) {
+        Write-Log 'rolled back successfully'
+        Write-Output 'DEPLOY-SERVER ROLLED-BACK'
+        if ($installFailed) { exit $script:EXIT_BUILD_FAILED }
+        exit $script:EXIT_ROLLED_BACK
+    }
+    Write-Log "ROLLBACK FAILED (exit $rb). Production needs a human (cutover-cardlens.ps1 -VerifyOnly; -Redeploy -Commit <sha>; -Rollback to NSSM). Database copy: $($record.dbSnapshot)" 'ERROR'
+    Write-Output 'DEPLOY-SERVER ROLLBACK-FAILED'
+    exit $script:EXIT_ROLLBACK_FAILED
+}
 
 # ---- snapshot data (read-only on D:\services\data) ---------------------------------------
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'

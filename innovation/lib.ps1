@@ -76,7 +76,16 @@ if (-not $script:IsProtectedCopy) {
     $env:GIT_CONFIG_KEY_0 = 'safe.directory'; $env:GIT_CONFIG_VALUE_0 = $script:Clone.Replace('\', '/')
     $env:GIT_CONFIG_KEY_1 = 'safe.directory'; $env:GIT_CONFIG_VALUE_1 = $script:LiveDir.Replace('\', '/')
 }# Scripts the elevated task runs; install-task.ps1 copies exactly these into ElevHome\bin.
-$script:ElevatedFiles  = @('lib.ps1', 'elevated-task.ps1', 'deploy-server.ps1', 'rollback-server.ps1')
+$script:ElevatedFiles  = @('lib.ps1', 'elevated-task.ps1', 'deploy-server.ps1', 'rollback-server.ps1', 'server-vm.ps1')
+
+# Where the server runs (2026-12-12, phase 3): D:\vms\docker-host\state.json `cardlens` = windows (the NSSM services
+# cardlens + cardlens-public, absent file or key = windows) or vm (containers in the docker-host VM behind the same
+# 127.0.0.1:8787/8789 via netsh portproxy; the NSSM services stay Disabled for the rollback). In vm, server deploys go
+# through cutover-cardlens.ps1 -Redeploy (server-vm.ps1). The file is user-writable: the loop's sessions may never
+# touch it (guard.mjs never-touch rule), and every elevated decision built on it is checked again (services state,
+# ancestry, the script's own reading of the VM).
+$script:VmStateFile    = 'D:\vms\docker-host\state.json'
+$script:VmImageRepo    = 'ghcr.io/vekbui96/cardlens'
 
 # Exit codes shared by deploy/rollback scripts (same meaning as the website loop)
 $script:EXIT_OK              = 0
@@ -100,8 +109,12 @@ $script:ProtectedPathPatterns = @(
     # serve or write what).
     '^server/sqlite\.ts$', '^server/storeTransfer\.ts$', '^server/storeStorage\.ts$', '^server/stores\.ts$',
     '^server/tools/', '^server/roles\.ts$', '^server/security\.ts$',
-    '^scripts/build-card-index\.mjs$', '^playwright\.config\.ts$', '^render\.yaml$', '^netlify\.toml$', '^vercel\.json$'
+    '^scripts/build-card-index\.mjs$', '^playwright\.config\.ts$', '^render\.yaml$', '^netlify\.toml$', '^vercel\.json$',
+    # The container image and its compose files (what the docker-host VM runs once state.json cardlens = vm).
+    '^deploy/', '^Dockerfile$', '^\.dockerignore$'
 )
+# Protected image files: inert while the NSSM services serve, live-affecting once cardlens = vm (Test-LiveAffectingPath).
+$script:ImageBuildPatterns = @('^deploy/', '^Dockerfile$', '^\.dockerignore$')
 
 function Write-Log {
     param([string]$Message, [string]$Level = 'INFO')
@@ -323,6 +336,10 @@ function Test-LiveAffectingPath {
     $p = $Path.Replace('\', '/')
     if ($p -match '^public/card-index/' -or $p -match '(^|/)\.env') { return $true }
     if ($p -in @('vite.config.ts', 'playwright.config.ts')) { return $false }
+    # Dockerfile / deploy/**: built into what the VM runs once cardlens = vm; unreadable state counts as vm (refuse).
+    foreach ($re in $script:ImageBuildPatterns) {
+        if ($p -match $re) { try { return ((Get-CardlensHome) -eq 'vm') } catch { return $true } }
+    }
     return (Test-IsServerPath $p $ServerPaths)
 }
 
@@ -647,7 +664,11 @@ function Wait-ServiceState {
 #  - recognition /health: informational only (the loop never restarts or changes recognition)
 function Test-Server {
     # -Layout: single (role all on 8787) or split (owner 8787 + public 8789); default = what is live now.
-    param([int]$StartupTimeoutSec = 90, [int]$StableChecks = 6, [int]$CheckIntervalSec = 10, [string]$Layout = '')
+    # -Vm: the docker-host VM serves (state.json cardlens = vm) through the 127.0.0.1:8787/8789 portproxies: always the
+    # split checks, no NSSM child pid to watch, and the NSSM services must stay stopped (a running one would fight the
+    # portproxy for the port). A crash-looping container shows up as failed health in the stable window.
+    param([int]$StartupTimeoutSec = 90, [int]$StableChecks = 6, [int]$CheckIntervalSec = 10, [string]$Layout = '', [switch]$Vm)
+    if ($Vm) { $Layout = 'split' }
     if (-not $Layout) { $Layout = Get-ServerLayout }
     $checks = Get-ServerChecks -Layout $Layout
     Write-Log "verify layout: $Layout ($(@($checks.Health | ForEach-Object { "$($_.Service)=$($_.Url)" }) -join ', '); catalog via $($checks.Catalog))"
@@ -663,13 +684,20 @@ function Test-Server {
     }
 
     $pids0 = @{}
-    foreach ($c in $checks.Health) { $pids0[$c.Service] = Get-ServiceChildPid -Name $c.Service }
-    Write-Log "health ok; node child pids $(@($pids0.Keys | ForEach-Object { "$_=$($pids0[$_])" }) -join ' '); watching for $($StableChecks * $CheckIntervalSec)s"
+    foreach ($c in $checks.Health) { $pids0[$c.Service] = $(if ($Vm) { 0 } else { Get-ServiceChildPid -Name $c.Service }) }
+    if ($Vm) { Write-Log "health ok; docker-host VM via the portproxies; watching for $($StableChecks * $CheckIntervalSec)s" }
+    else { Write-Log "health ok; node child pids $(@($pids0.Keys | ForEach-Object { "$_=$($pids0[$_])" }) -join ' '); watching for $($StableChecks * $CheckIntervalSec)s" }
     for ($i = 1; $i -le $StableChecks; $i++) {
         Start-Sleep -Seconds $CheckIntervalSec
         foreach ($c in $checks.Health) {
-            $st = (Get-Service -Name $c.Service).Status
+            $st = "$((Get-Service -Name $c.Service -ErrorAction SilentlyContinue).Status)"
             $h = Invoke-Http -Url "$($c.Url)/api/health" -TimeoutSec 10
+            if ($Vm) {
+                Write-Log "check $i/${StableChecks} (vm): $($c.Url) nssm $($c.Service)=$st health=$($h.Status)"
+                if ($st -eq 'Running') { Write-Log "cardlens = vm but the NSSM service $($c.Service) is Running" 'ERROR'; return $false }
+                if (-not ($h.Status -eq 200 -and (Test-HealthBody -Body $h.Body -Role $c.Role))) { Write-Log "$($c.Url) health failed: $($h.Status) $($h.Body)" 'ERROR'; return $false }
+                continue
+            }
             $p = Get-ServiceChildPid -Name $c.Service
             $pid0 = $pids0[$c.Service]
             Write-Log "check $i/${StableChecks}: $($c.Service) service=$st health=$($h.Status) pid=$p"
@@ -734,9 +762,10 @@ function Test-Server {
     } catch { Write-Log "recognition health not readable: $_ (informational)" 'WARN' }
 
     foreach ($c in $checks.Health) {
+        if ($Vm) { continue }
         if ((Get-ServiceChildPid -Name $c.Service) -ne $pids0[$c.Service]) { Write-Log "$($c.Service) node pid changed during the smoke checks" 'ERROR'; return $false }
     }
-    Write-Log "server verification passed ($Layout)"
+    Write-Log "server verification passed ($Layout$(if ($Vm) { ', docker-host VM' }))"
     return $true
 }
 
@@ -787,9 +816,43 @@ function Invoke-ElevatedRequest {
 # The live checkout's HEAD, readable from a NON-elevated process: D:\services\cardlens is owned by
 # Administrators, so git refuses it ("dubious ownership") unless safe.directory names it. -c on the command
 # line is a protected scope git honours, and this changes no config anywhere.
+#
+# Once state.json cardlens = vm, the code that runs is the VM's image (state.json cardlensImage, written by every
+# cutover-cardlens.ps1 -Apply / -Redeploy), not the live checkout (which the cutover leaves where it was and the
+# loop's deploy then moves along). Unreadable state throws: the caller treats the server as unknown.
 function Get-LiveHead {
+    if ((Get-CardlensHome) -eq 'vm') {
+        $vm = Get-VmImageSha
+        if ($vm) { return $vm }
+        Write-Log 'state.json says cardlens = vm but has no cardlensImage: using the live checkout HEAD' 'WARN'
+    }
     $sd = 'safe.directory=' + $script:LiveDir.Replace('\', '/')
     return (Get-GitValue -Repo $script:LiveDir -Arguments @('-c', $sd, 'rev-parse', 'HEAD'))
+}
+
+# 'windows' or 'vm'. No state file or no key = windows (as cutover-cardlens.ps1 reads it); anything unreadable or
+# unknown throws, so a deploy never guesses.
+function Get-CardlensHome {
+    param([string]$StateFile = $script:VmStateFile)
+    if (-not (Test-Path -LiteralPath $StateFile)) { return 'windows' }
+    $s = $null
+    try { $s = [IO.File]::ReadAllText($StateFile) | ConvertFrom-Json } catch { throw "cannot parse ${StateFile}: $($_.Exception.Message)" }
+    if (-not $s) { throw "$StateFile is empty" }
+    if (-not $s.PSObject.Properties['cardlens']) { return 'windows' }
+    $v = "$($s.cardlens)"
+    if ($v -cnotin @('windows', 'vm')) { throw "$StateFile cardlens is '$v' (expected windows or vm)" }
+    return $v
+}
+
+# The commit the VM's containers were last deployed from, per state.json cardlensImage ('' when unknown).
+function Get-VmImageSha {
+    param([string]$StateFile = $script:VmStateFile)
+    try {
+        $s = [IO.File]::ReadAllText($StateFile) | ConvertFrom-Json
+        $img = "$($s.cardlensImage)"
+        if ($img -cmatch ('^' + [regex]::Escape($script:VmImageRepo) + ':([0-9a-f]{40})$')) { return $Matches[1] }
+    } catch { }
+    return ''
 }
 # What a deploy of $Target means for the server, judged against the LIVE checkout's HEAD.
 #   ServerNeeded  server/, a tsconfig.node.json shared file, package.json or the lockfile changed

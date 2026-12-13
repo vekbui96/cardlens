@@ -141,13 +141,44 @@ Then verify by **loading the page**, per triage step 1.
 and the integrations. Changing one of those is a server change even though it
 lives under `src/`.
 
+**First check where the server runs.** `D:\vms\docker-host\state.json` key `cardlens`
+says it (no key = `windows`):
+
+```bash
+ssh server-pc "powershell -NoProfile -Command \"(Get-Content D:\vms\docker-host\state.json -Raw | ConvertFrom-Json) | Select-Object cardlens, cardlensImage\""
+```
+
+**`cardlens = vm`** (the docker-host VM, since the phase 3 cutover): the containers
+serve behind the same `127.0.0.1:8787` / `8789` through `netsh portproxy`, and the
+NSSM services `cardlens` and `cardlens-public` are **Disabled** (kept for the 2-week
+rollback). `Restart-Service` and `git reset` in `D:\services\cardlens` deploy
+nothing now. A server deploy is:
+
+```bash
+ssh server-pc "powershell -NoProfile -ExecutionPolicy Bypass -File D:\projects\plans\2026-12-02-server-architecture\phase3\cutover-cardlens.ps1 -Redeploy"
+```
+
+That deploys `origin/main` (or `-Commit <sha>`). It pulls a fresh copy of the VM's
+database into `D:\services\data\vm`, builds the image in the VM, recreates owner then
+public and verifies them. It ends with `CARDLENS REDEPLOY PASS (<new>; previous <old>)`.
+If anything fails it puts the previous image back and ends with `CARDLENS REDEPLOY ROLLED BACK`.
+Read-only check: `cutover-cardlens.ps1 -VerifyOnly`. Back to NSSM (elevated):
+`cutover-cardlens.ps1 -Rollback`. Deploying `deploy/**`, `Dockerfile` or
+`.dockerignore` changes is a server change too. In the VM, what runs is
+`state.json cardlensImage`. `D:\services\cardlens` stays at the code the NSSM services
+would run after a rollback, and the innovation loop's elevated deploy does not move it.
+
+**`cardlens = windows` (or no key)**: the NSSM services. This is also the path back
+after `cutover-cardlens.ps1 -Rollback`:
+
 ```bash
 ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens pull --ff-only origin main; Restart-Service cardlens; Get-Service cardlens-public -ErrorAction SilentlyContinue | Where-Object StartType -ne Disabled | Restart-Service\""
 ```
 
 The server has been silently stale before — running validation that rejected
 finishes the client could produce, so rows were dropped on sync and it looked
-like nothing happened. Confirm what it is actually on:
+like nothing happened. Confirm what it is actually on (NSSM: the live checkout;
+VM: `state.json cardlensImage`, above):
 
 ```bash
 ssh server-pc "powershell -NoProfile -Command \"git -C D:\services\cardlens log --oneline -1\""

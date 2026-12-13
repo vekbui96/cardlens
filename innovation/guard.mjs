@@ -129,6 +129,10 @@ const NEVER = [
   ],
   [/cardlens-backup/i, "the cardlens-backup task"],
   [
+    /docker-host|[\\/]vms[\\/]|192\.168\.250\./i,
+    "the docker-host VM and its state (D:\\vms; the cardlens containers are deployed only by the elevated task)",
+  ],
+  [
     /design-taste-frontend|taste-skill|tasteskill/i,
     "the taste design skill (not used by this loop: marketing-site rules, and its Stop hook must never arm)",
   ],
@@ -218,6 +222,9 @@ const PROTECTED = [
   /^render\.yaml$/,
   /^netlify\.toml$/,
   /^vercel\.json$/,
+  /^deploy\//,
+  /^dockerfile$/,
+  /^\.dockerignore$/,
 ];
 
 // ---- design skills (sessions.json options.designSkills; LOOP.md section 9) ----------------------
