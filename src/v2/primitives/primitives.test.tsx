@@ -319,3 +319,37 @@ describe("Chip", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });
+
+/*
+ * The one place a class IS the decision: since the shared design system, a
+ * surface's look comes from `ui-card`, and a wrapper that drops it falls back to
+ * an unstyled box with no test noticing. test/design-system.test.mjs checks the
+ * CSS side; this checks every render path puts the class on.
+ */
+describe("design-system wrappers", () => {
+  it("Panel is a ui-card, except the quiet tone", () => {
+    const { container, rerender } = render(<Panel title="Value">x</Panel>);
+    expect(container.firstElementChild).toHaveClass("ui-card");
+    rerender(
+      <Panel title="Value" tone="raised">
+        x
+      </Panel>,
+    );
+    expect(container.firstElementChild).toHaveClass("ui-card");
+    rerender(
+      <Panel title="Value" tone="quiet">
+        x
+      </Panel>,
+    );
+    expect(container.firstElementChild).not.toHaveClass("ui-card");
+  });
+
+  it("Card is a ui-card as a button, a link and inert", () => {
+    const { container, rerender } = render(<Card onPress={() => undefined}>a</Card>);
+    expect(container.firstElementChild).toHaveClass("ui-card");
+    rerender(<Card href="#/sets">a</Card>);
+    expect(container.firstElementChild).toHaveClass("ui-card");
+    rerender(<Card>a</Card>);
+    expect(container.firstElementChild).toHaveClass("ui-card");
+  });
+});

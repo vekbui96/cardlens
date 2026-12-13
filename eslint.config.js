@@ -52,6 +52,8 @@ export default tseslint.config(
       "*.config.{ts,js}",
       "e2e/**/*.ts",
       "scripts/**/*.{ts,mjs}",
+      // The design-system guard (node --test).
+      "test/**/*.mjs",
       // Skill tooling: Node scripts that ship beside their SKILL.md rather than
       // in scripts/, so they travel with the instructions that explain them.
       ".claude/skills/**/*.mjs",

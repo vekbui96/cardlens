@@ -39,9 +39,8 @@ export function Panel({
   return (
     <section
       className={cx(
-        styles.panel,
+        tone === "quiet" ? styles.panelQuiet : cx("ui-card", styles.panel),
         tone === "raised" && styles.panelRaised,
-        tone === "quiet" && styles.panelQuiet,
         className,
       )}
       style={vars}
@@ -93,7 +92,7 @@ interface CardProps {
 
 export function Card({ children, onPress, href, label, selected, pad = 3, className }: CardProps) {
   const vars: Vars = { "--pad": space(pad) };
-  const cls = cx(styles.card, selected && styles.cardSelected, className);
+  const cls = cx("ui-card", styles.card, selected && styles.cardSelected, className);
 
   if (href !== undefined) {
     return (
@@ -153,7 +152,7 @@ export function Card({ children, onPress, href, label, selected, pad = 3, classN
 
   // Inert on purpose: no hover, no pointer, nothing that suggests a press.
   return (
-    <div className={cx(styles.panel, className)} style={vars}>
+    <div className={cx("ui-card", styles.panel, className)} style={vars}>
       {children}
     </div>
   );

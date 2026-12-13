@@ -1,6 +1,13 @@
 /*
  * Every primitive's styling, in one file.
  *
+ * Since the design system (2026-12) the LOOK of Panel, Card and ErrorNotice's
+ * retry button comes from the shared `ui-card` / `ui-button` classes, which the
+ * wrappers put on their markup. What stays here is layout (the per-instance
+ * `--pad`, gaps, min-width) and the pieces the design system has no component
+ * for yet, each listed with its reason in `test/design-system.config.mjs`
+ * (COMPONENT_EXCEPTIONS). Never restyle a `ui-*` class from here.
+ *
  * No raw values: each length and colour is a token from `../tokens.css`, and
  * `scripts/check-v2-tokens.mjs` fails the build if one appears here. Where a
  * value has to vary per instance (a gap, a column width) the component sets a
@@ -51,10 +58,8 @@
 
 /* --- Panel ---------------------------------------------------------------- */
 
+/* The surface is `ui-card`; this is its per-instance padding (ui-card's own is a fixed 20px). */
 .panel {
-  background: var(--v2-surface);
-  border: var(--v2-border-w) solid var(--v2-border);
-  border-radius: var(--v2-radius);
   padding: var(--pad);
   min-width: 0;
 }
@@ -64,9 +69,12 @@
   box-shadow: var(--v2-shadow);
 }
 
+/*
+ * Quiet is not a card at all: no ui-card, so nothing to undo. The transparent
+ * hairline keeps it the same size as a card, so switching tone moves nothing.
+ */
 .panelQuiet {
-  background: transparent;
-  border-color: transparent;
+  border: var(--v2-border-w) solid transparent;
   padding: var(--v2-space-0);
 }
 
@@ -100,26 +108,13 @@
   max-width: 62ch;
 }
 
-.noticeRetry {
-  min-height: var(--v2-tap);
-  padding: var(--v2-space-2) var(--v2-space-4);
-  border: var(--v2-border-w) solid transparent;
-  border-radius: var(--v2-radius-sm);
-  background: var(--v2-accent);
-  color: var(--v2-on-accent);
-  font-family: var(--v2-font);
-  font-size: var(--v2-fs-body);
-  font-weight: var(--v2-fw-medium);
-  cursor: pointer;
-}
-
-.noticeRetry:hover:not(:disabled, [aria-disabled="true"]) {
-  background: var(--v2-accent-strong);
-}
-
-/* aria-disabled, not disabled, while a retry is in flight: see ErrorNotice. */
-.noticeRetry:disabled,
-.noticeRetry[aria-disabled="true"] {
+/*
+ * The retry button is `ui-button ui-button--primary`. While a retry is in
+ * flight it is aria-disabled, not disabled (see ErrorNotice), and ui-button has
+ * no aria-disabled state, so the busy look is this class, applied by the
+ * wrapper only while busy (an exception, and a request for the design system).
+ */
+.noticeRetryBusy {
   background: var(--v2-surface);
   color: var(--v2-fg-dim);
   cursor: default;
@@ -189,15 +184,17 @@
 
 /* --- Card (a pressable surface) ------------------------------------------- */
 
+/*
+ * The surface is `ui-card`. ui-card has no pressed, hover or selected state, so
+ * the tappable card's states stay here (an exception, and a request for the
+ * design system: a tappable card).
+ */
 .card {
   display: block;
   width: 100%;
   text-align: start;
   font: inherit;
   color: var(--v2-fg);
-  background: var(--v2-surface);
-  border: var(--v2-border-w) solid var(--v2-border);
-  border-radius: var(--v2-radius);
   padding: var(--pad);
   cursor: pointer;
   min-height: var(--v2-tap);
