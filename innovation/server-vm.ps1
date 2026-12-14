@@ -26,7 +26,7 @@
 # Pinned: SHA-256 of the file text with CRLF normalized to LF (UTF-8). Change = PR here + refresh the elevated copy.
 $script:VmDeploySources = [ordered]@{
     'cutover-cardlens.ps1' = @{ Path = 'D:\projects\plans\2026-12-02-server-architecture\phase3\cutover-cardlens.ps1'; Sha256 = 'edaab76e1c5ee632b79e5886615cfe64d4840dd5b1f0a4241358c11f77c3e6b3' }
-    'cardlens-vm-pull.ps1' = @{ Path = 'D:\projects\plans\2026-12-02-server-architecture\phase3\cardlens-vm-pull.ps1'; Sha256 = '6220bdaed77f0e9af8a3040b2c4c6a1434c0110f9b35e5555a76e7b15295d63a' }
+    'cardlens-vm-pull.ps1' = @{ Path = 'D:\projects\plans\2026-12-02-server-architecture\phase3\cardlens-vm-pull.ps1'; Sha256 = 'e5f645e308c647d395f131cd070a92e567af85d76b081d5345f12a33b4eceb9b' }
     'cardlens-db.mjs'      = @{ Path = 'D:\projects\plans\2026-12-02-server-architecture\phase3\cardlens-db.mjs'; Sha256 = '490194642ddd58b8fe6f77727ea0b4ea5097beef20e2d8e1f094661d608c2282' }
     'common.ps1'           = @{ Path = 'D:\projects\homelab\hosts\server-pc\lib\common.ps1'; Sha256 = 'bd2b37f641094df620aa39c60a03bc36e69847d9b1ec74a89393db524d6af805' }
 }
