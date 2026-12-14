@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import {
   AUTO_RELOAD_COOLDOWN_MS,
   AUTO_RELOAD_KEY,
@@ -33,8 +33,8 @@ async function outcome(promise: Promise<unknown>): Promise<"pending" | "resolved
 }
 
 let now = 1_800_000_000_000;
-let reload: ReturnType<typeof vi.fn>;
-let refreshDocument: ReturnType<typeof vi.fn>;
+let reload: Mock<() => void>;
+let refreshDocument: Mock<() => Promise<boolean>>;
 
 beforeEach(() => {
   sessionStorage.clear();
