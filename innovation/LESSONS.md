@@ -19,6 +19,8 @@ protected, so Ve merges it.
 
 ## Lessons
 
+- 2026-12-14 [docker] The snapshot runner on the docker-host VM fails with a Permission denied on /tmp/cardlens-snapshots.lock; the loop cannot fix it, so stop after one attempt and report it.
+- 2026-12-14 [git] Uncommitted work in the clone is lost when the runner resets it; commit and push the branch before a long wait on a tool that can fail.
 - 2026-12-14 [docker] The snapshot runner can fail at its lock file (/tmp/cardlens-snapshots.lock: Permission denied) before any test runs; the loop cannot fix it, so stop with class ci-infra.
 - 2026-12-06 [pages] A merge to main can get no Pages run for 25 minutes; deploy.ps1 then times out and reverts. The change is fine, so retry the build later.
 - 2026-12-05 [deploy] A non-ASCII -ExpectString (middle dot) is read back garbled from the gate record, so merge-pr refuses it: use ASCII.
