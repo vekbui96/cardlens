@@ -19,6 +19,7 @@ protected, so Ve merges it.
 
 ## Lessons
 
+- 2026-12-14 [docker] The snapshot runner can fail at its lock file (/tmp/cardlens-snapshots.lock: Permission denied) before any test runs; the loop cannot fix it, so stop with class ci-infra.
 - 2026-12-06 [pages] A merge to main can get no Pages run for 25 minutes; deploy.ps1 then times out and reverts. The change is fine, so retry the build later.
 - 2026-12-05 [deploy] A non-ASCII -ExpectString (middle dot) is read back garbled from the gate record, so merge-pr refuses it: use ASCII.
 - 2026-12-05 [tests] stabiliseForSnapshot waits for network idle and hides volatile controls: with a held request, reach idle before holding, and click first.
