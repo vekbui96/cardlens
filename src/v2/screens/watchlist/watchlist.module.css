@@ -1,0 +1,112 @@
+/* The Watch list (v2 only, so nothing here can reach the glasses). */
+
+.title {
+  font-size: var(--v2-fs-title);
+  font-weight: var(--v2-fw-bold);
+  line-height: var(--v2-lh-tight);
+  margin: var(--v2-space-0);
+}
+
+.meta {
+  margin: var(--v2-space-0);
+  color: var(--v2-fg-muted);
+  font-size: var(--v2-fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.threshold {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--v2-space-3);
+}
+
+.thresholdLabel {
+  font-weight: var(--v2-fw-medium);
+}
+
+.thresholdInput {
+  width: 5em;
+  min-height: var(--v2-tap);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  list-style: none;
+  margin: var(--v2-space-0);
+  padding: var(--v2-space-0);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20em), 1fr));
+  gap: var(--v2-space-2);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--v2-space-3);
+  align-items: center;
+  min-height: var(--v2-tap);
+}
+
+.art {
+  display: block;
+  width: 2.6em;
+  flex: none;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  font-weight: var(--v2-fw-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail {
+  color: var(--v2-fg-muted);
+  font-size: var(--v2-fs-small);
+  overflow-wrap: anywhere;
+}
+
+/* Both windows on one line, each a fixed label and a figure. */
+.changes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--v2-space-1) var(--v2-space-3);
+  font-size: var(--v2-fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.change {
+  white-space: nowrap;
+}
+
+/* A fixed slot, so a price arriving never shifts the row. */
+.price {
+  min-width: 5.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.failedRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--v2-space-3);
+  min-height: var(--v2-tap);
+}
+
+/* The empty state's way on: a tap target tall. */
+.goalLink {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--v2-tap);
+  font-weight: var(--v2-fw-medium);
+}
