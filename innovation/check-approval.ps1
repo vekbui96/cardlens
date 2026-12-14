@@ -161,7 +161,8 @@ function Test-ViaPolicy {
 function ConvertTo-ViaPolicyEntry {
     param($Decision, $Issue, [bool]$Buildable = $false)
     return [ordered]@{ issue = [int]$Issue.number; title = (ConvertTo-SafeLine "$($Issue.title)" 120); spec = [bool]$Decision.Spec; status = $Decision.Status
-        noticedAt = $Decision.NoticedAt; dueAt = $Decision.DueAt; commentId = [long]$Decision.CommentId; buildable = $Buildable; reasons = @($Decision.Reasons) }
+        noticedAt = $Decision.NoticedAt; dueAt = $Decision.DueAt; commentId = [long]$Decision.CommentId; buildable = $Buildable; reasons = @($Decision.Reasons)
+        tier = "$($Decision.Tier)"; vetoHours = $Decision.VetoHours; dataLandsIn = "$($Decision.DataLandsIn)" }
 }
 
 # A request (its issue, lastEditedAt and comments), fetched once per process.
@@ -196,7 +197,7 @@ function Test-Issue {
     $res = [ordered]@{ issue = $Number; buildable = $false; reasons = @(); approvedBy = $null; approvedAt = $null; adjustments = @()
         failed = $false; retry = $false; opusRetry = $false; serverDeploy = $false; failure = ''; retryReason = ''; waitingReason = ''; labels = @(); spec = $false
         approval = 'label'; viaSpec = 0; viaSpecNoticed = $false; viaSpecReasons = @(); waitingOnSlice = $null
-        viaRequest = 0; requestOf = 0; viaRequestReasons = @(); viaPolicy = $null; title = '' }
+        viaRequest = 0; requestOf = 0; viaRequestReasons = @(); viaPolicy = $null; policyTier = ''; title = '' }
     $i = Get-GhJson @('api', "repos/$Repo/issues/$Number")
     $res.title = ConvertTo-SafeLine "$($i.title)" 120
     $labels = @($i.labels | ForEach-Object { $_.name })
@@ -244,7 +245,9 @@ function Test-Issue {
     $viaPol = $null
     if (-not $via -and -not $viaReq -and $labels -notcontains 'approved' -and -not (Get-SliceLink -Body "$($i.body)") -and (Get-RequestLink -Body "$($i.body)") -le 0) {
         $viaPol = Test-ViaPolicy -Issue $i -Comments $comments -ApprovalEvents $approvalEvents.Count
-        $res.viaPolicy = [ordered]@{ status = $viaPol.Status; noticedAt = $viaPol.NoticedAt; dueAt = $viaPol.DueAt; commentId = [long]$viaPol.CommentId; reasons = @($viaPol.Reasons) }
+        $res.viaPolicy = [ordered]@{ status = $viaPol.Status; noticedAt = $viaPol.NoticedAt; dueAt = $viaPol.DueAt; commentId = [long]$viaPol.CommentId; reasons = @($viaPol.Reasons)
+            tier = "$($viaPol.Tier)"; vetoHours = $viaPol.VetoHours; dataLandsIn = "$($viaPol.DataLandsIn)" }
+        $res.policyTier = "$($viaPol.Tier)"
         if ($viaPol.Eligible) { $res.approval = 'via-policy' }
         elseif ($viaPol.Status -eq 'waiting') { $res.approval = "via-policy (vetoes at $(Format-ViaPolicyTime $viaPol.DueAt))" }
     }
@@ -434,7 +437,8 @@ function Get-Queue {
     # via-policy: every candidate checked (issues and specs), and the ones due (build queue: they hold no slot)
     $polEntries = @(@($results | Where-Object { $_.viaPolicy -and $_.viaPolicy.status -ne 'not-applicable' }) + @($specPolicy | ForEach-Object { $_.Check } | Where-Object { $_.viaPolicy.status -ne 'not-applicable' }) | ForEach-Object {
             [ordered]@{ issue = [int]$_.issue; title = $_.title; spec = [bool]$_.spec; status = $_.viaPolicy.status; noticedAt = $_.viaPolicy.noticedAt; dueAt = $_.viaPolicy.dueAt
-                commentId = [long]$_.viaPolicy.commentId; buildable = [bool]$_.buildable; reasons = @($_.viaPolicy.reasons) } })
+                commentId = [long]$_.viaPolicy.commentId; buildable = [bool]$_.buildable; reasons = @($_.viaPolicy.reasons)
+                tier = "$($_.viaPolicy.tier)"; vetoHours = $_.viaPolicy.vetoHours; dataLandsIn = "$($_.viaPolicy.dataLandsIn)" } })
     $polDue = @($polEntries | Where-Object { $_.status -eq 'due' } | ForEach-Object { [int]$_.issue })
     $slots = Get-ProposalSlots -Issues $open -ApprovedViaSpec @(@($via | ForEach-Object { [int]$_.issue }) + $polDue) -RequestChildren @(@($reqKids | ForEach-Object { [int]$_.issue }) + @($specViaRequest.Keys | ForEach-Object { [int]$_ }))
 
@@ -461,7 +465,8 @@ function Get-Queue {
         approvals    = $approvals
         viaSpec      = @($via | ForEach-Object { [ordered]@{ issue = $_.issue; spec = $_.viaSpec; specApprovedAt = "$($_.approvedAt)"; buildable = [bool]$_.buildable; noticed = [bool]$_.viaSpecNoticed } })
         policy       = [ordered]@{ enabled = [bool]$script:Policy.Enabled; reason = "$($script:Policy.Reason)"; vetoHours = $script:Policy.VetoHours; includeSpecs = [bool]$script:Policy.IncludeSpecs
-            setBy = "$($script:Policy.SetBy)"; setOn = "$($script:Policy.SetOn)"; stateOk = [bool]$script:PolicyState.Ok; budget = $script:BudgetVerdict }
+            setBy = "$($script:Policy.SetBy)"; setOn = "$($script:Policy.SetOn)"; stateOk = [bool]$script:PolicyState.Ok; budget = $script:BudgetVerdict
+            serverData = [ordered]@{ enabled = [bool]$script:Policy.ServerData.Enabled; vetoHours = $script:Policy.ServerData.VetoHours; reason = "$($script:Policy.ServerData.Reason)" } }
         viaPolicy    = @($polEntries)
         slots        = [ordered]@{ awaitingReview = @($slots.AwaitingReview); open = $slots.Open; cap = $slots.Cap; free = $slots.Free; newThisRun = $slots.NewThisRun
             specsAwaiting = @($slots.SpecsAwaiting); mayOpenSpec = $slots.MayOpenSpec }
@@ -484,8 +489,8 @@ function Get-PolicyPreview {
             $i = Get-GhJson @('api', "repos/$Repo/issues/$n")
             $cs = @(Get-GhJson @('api', "repos/$Repo/issues/$n/comments?per_page=100"))
             $d = Test-ViaPolicy -Issue $i -Comments $cs -ApprovalEvents 0 -Preview
-            $would = ''; if ($d.Status -eq 'needs-notice') { $would = ([datetime]::UtcNow.AddHours([double]$script:Policy.VetoHours)).ToString('o') }
-            $out += [ordered]@{ issue = $n; title = (ConvertTo-SafeLine "$($i.title)" 120); labels = @($i.labels | ForEach-Object { $_.name }); status = $d.Status
+            $would = ''; if ($d.Status -eq 'needs-notice') { $would = ([datetime]::UtcNow.AddHours([double]$d.VetoHours)).ToString('o') }
+            $out += [ordered]@{ issue = $n; title = (ConvertTo-SafeLine "$($i.title)" 120); labels = @($i.labels | ForEach-Object { $_.name }); status = $d.Status; tier = "$($d.Tier)"
                 dueAt = $d.DueAt; wouldDueAt = $would; wouldDueLocal = $(if ($would) { Format-ViaPolicyTime $would } else { '' }); reasons = @($d.Reasons) }
         } catch { $out += [ordered]@{ issue = $n; status = 'error'; reasons = @("$_") } }
     }

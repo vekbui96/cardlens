@@ -541,7 +541,7 @@ the guard denies it and `merge-pr.ps1` refuses `innovation/**`):
   `approved` after adding it is a decision too: no auto-approval.
 - **Backstops.** `check-approval.ps1` reports `approval: via-policy (vetoes at <time>)` while the window runs and
   `approval: via-policy` once due; `merge-pr.ps1` re-checks it, refuses any protected path, and refuses a via-policy
-  merge that needs a server deploy. The plan budget `hold` holds approvals too. The loop never adds `approved`.
+  merge that needs a server deploy unless it is in the server/data tier (below). The plan budget `hold` holds approvals too. The loop never adds `approved`.
 - **What auto-shipped.** Every notice, status change and build outcome is appended to
   `<LOOP_HOME>\state\via-policy-log.jsonl`; `state\via-policy.json` has the current status of each noticed issue
   (waiting, due, deployed, failed, held, voided, gone, ...) and `nextDueAt`. The run summary, the Run data comment and
@@ -551,7 +551,20 @@ the guard denies it and `merge-pr.ps1` refuses `innovation/**`):
   from the next check on everything waits for your `approved` again (waiting issues show `off`). A missing, unreadable
   or malformed file means manual approval too.
 - Dry run (read-only, posts nothing): `innovation\check-approval.ps1 -List -PolicyPreview` lists what the policy
-  would decide for every open proposal, approved ones included.
+  would decide for every open proposal, approved ones included (with its `tier`).
+- **Server/data tier** (you, 2026-12-14, hands-free decision H2; `AUTONOMY.json` `serverData`, 24 h veto window).
+  A PROPOSAL (never a spec or a slice) that deploys the server or changes server-side data is approved the same way
+  after 24 h when it is in scope, says "Pages + server", and its `## Server and data` section declares
+  `Data lands in: none | cardlens.db | binder-images` (what the hourly VM pull and the nightly backup cover),
+  `Migration: none` and `Rollback: automatic`, and it names no always-you area (money, secrets, public identity /
+  legal, deleting data, the loop's rules) and nothing without an automatic rollback (migration, another data file,
+  device-side storage / sync rules, recognition / card index / scanner gate, CORS, Target bot, protected paths).
+  Gate: gate-rules.ps1 `Get-ViaPolicyServerScope`. The notice says **Server/data change** with the 24 h window;
+  `state\via-policy.json` records `tier: server`, `vetoHours` and `dataLandsIn` (Ops lists it under auto-approving);
+  `check-approval.ps1 -Issue <n>` reports `policyTier: server`, and only then does `merge-pr.ps1` take the server
+  deploy (which copies the database first and puts the previous image back itself on a failed verification).
+  Off switch: `"serverData": { "enabled": false, ... }` (the Pages tier keeps running); a window under 24 h turns
+  the tier off.
 
 ## What you see on an issue it builds
 

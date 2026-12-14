@@ -7,7 +7,8 @@
 
 .DESCRIPTION
   1. check-approval.ps1 -Issue <n> must pass (approved by vekbui96, not edited since, not flagged manual); an
-   issue approved via Ve's standing policy (innovation/AUTONOMY.json) is refused when the merge needs a server deploy
+   issue approved via Ve's standing policy (innovation/AUTONOMY.json) is refused when the merge needs a server deploy,
+   unless check-approval.ps1 reports policyTier server (the server/data tier, AUTONOMY.json serverData, Ve 2026-12-14)
   2. the PR is open, base main, from a branch of this repo named loop/<issue>-<slug>, opened by vekbui96,
      and not a draft
   3. no changed file matches a protected path (lib.ps1 ProtectedPathPatterns: card index, scanner gate,
@@ -115,9 +116,12 @@ try {
     # server deploy, its own or one riding along from the gap. Ve's `approved` label is needed for that.
     $apJson = $null; try { $apJson = (@($ap | Where-Object { "$_".TrimStart().StartsWith('{') }) | Select-Object -Last 1) | ConvertFrom-Json } catch { }
     if ($null -eq $apJson) { Refuse 'cannot read check-approval.ps1''s verdict (fail closed)' }
-    if ("$($apJson.approval)" -like 'via-policy*' -and $plan.ServerNeeded) {
-        Refuse "issue #$Issue is approved via Ve's standing policy, which covers Pages-only changes, but this merge needs a server deploy ($(@($plan.ServerFiles) -join ', ')): manual / needs Ve (Ve adds ``approved`` to build it with the server)"
+    # Since 2026-12-14 (H2) the policy's server/data tier (AUTONOMY.json serverData, 24 h veto window) covers a server
+    # deploy: check-approval.ps1 re-decided the tier just now from the issue as it stands (policyTier server).
+    if ("$($apJson.approval)" -like 'via-policy*' -and $plan.ServerNeeded -and "$($apJson.policyTier)" -ne 'server') {
+        Refuse "issue #$Issue is approved via Ve's standing policy in the Pages tier, which covers Pages-only changes, but this merge needs a server deploy ($(@($plan.ServerFiles) -join ', ')): manual / needs Ve (Ve adds ``approved`` to build it with the server, or the proposal declares the server/data tier and waits its 24 h window)"
     }
+    if ("$($apJson.approval)" -like 'via-policy*' -and $plan.ServerNeeded) { Write-Log "via-policy server/data tier: the server deploy is covered by Ve's policy (AUTONOMY.json serverData)" }
     # $plan.Protected covers live HEAD..PR head. The PR's own files were checked in step 3 (strict). In the gap
     # (commits already on main that the live server lacks) only protected paths that change what the server
     # RUNS refuse; the rest is inert on server-pc and only listed (gate-rules.ps1 Get-GapDecision says why).

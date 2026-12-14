@@ -1980,7 +1980,25 @@ function ConvertTo-AsciiJson {
 #     <LOOP_HOME>\state\via-policy.json; the comment is still there; the body was not edited after the notice
 #  6. the veto window (vetoHours) has passed since the notice; the plan budget is not `hold`
 # merge-pr.ps1 re-checks it before merging, refuses any protected path (the backstop for a misclassified
-# proposal) and refuses a via-policy merge that needs a server deploy.
+# proposal) and refuses a via-policy merge that needs a server deploy unless the issue was approved in the
+# server/data tier below.
+#
+# THE SERVER/DATA TIER (Ve, 2026-12-14, decision H2 of plans\2026-12-14-hands-free): proposals that deploy the
+# server or change server-side stored data are ALSO approved via the policy, after a longer veto window
+# (AUTONOMY.json serverData.vetoHours, 24..168), when AUTONOMY.json serverData.enabled is true and ALL hold
+# (Get-ViaPolicyServerScope, proposals only, never a spec or a slice):
+#  - "What deploys" is "Pages + server" (or "Pages only"/"Server only") and names no recognition, card index,
+#    Funnel, NSSM, Docker image or secret
+#  - a "## Server and data" section declares `Data lands in:` none | cardlens.db | binder-images (what the hourly
+#    VM pull and the nightly cardlens-backup cover; anything else, e.g. /data/price-watch.json today, stays Manual
+#    until the pull covers it), `Migration: none` (a schema migration cannot be rolled back automatically: older
+#    code refuses a newer schema) and `Rollback: automatic` (the server deploy snapshots the database first and
+#    restores the previous code/image itself when verification fails)
+#  - none of the ALWAYS-VE or no-rollback areas is named outside a negated clause: money / paid services, public
+#    identity / legal, secrets, CORS / CSP, the Target bot, the scanner gate / card index, sync / merge rules and
+#    device-side stored data (devices are not backed up), a schema migration, deleting stored data,
+#    innovation/ / CI / the loop itself, or a protected path (merge-pr.ps1 refuses protected paths anyway)
+# Everything else in rules 0-6 applies unchanged. The Pages tier (vetoHours) is the same as before.
 # ==================================================================================================
 $script:AutonomyFileName = 'AUTONOMY.json'
 $script:ViaPolicyLoop = 'cardlens'
@@ -1991,7 +2009,11 @@ $script:ViaPolicyExcludes = @('server-deploy', 'stored-data', 'manual', 'protect
 $script:ViaPolicyNegationRx = "(?i)(\b(no|not|never|none|nothing|without|unchanged|untouched|unaffected|neither|nor)\b|n't\b)"
 # area name -> pattern; matched per clause, ignored only when a negation comes BEFORE the match in that clause
 $script:ViaPolicySensitive = @(
-    @{ Name = 'stored data shapes'; Rx = '(?i)\b(stored (data |row )?shapes?|data shapes?|schemas?|migrat\w*|whitelists?|tombstones?|watermarks?|or-set|canonicalfinish|storage keys?|cache keys?|cache[- ]versions?|collection\.json|binders\.json|shares\.json)\b|d:\\+services\\+data' },
+    @{ Name = 'stored data shapes'; Rx = '(?i)\b(stored (data |row )?shapes?|data shapes?|collection\.json|binders\.json|shares\.json)\b|d:\\+services\\+data' },
+    @{ Name = 'a schema migration'; Rx = '(?i)\b(schemas?|migrat\w*|alter table|create table|add column|drop (table|column))\b' },
+    @{ Name = 'device-side stored data'; Rx = '(?i)\b(whitelists?|tombstones?|watermarks?|or-set|canonicalfinish|storage keys?|cache keys?|cache[- ]versions?)\b' },
+    @{ Name = 'money / paid services'; Rx = '(?i)\b(paid (services?|plans?|tiers?|apis?|upgrades?|accounts?)|subscriptions?|billing|invoices?|payments?|credit cards?)\b' },
+    @{ Name = 'public identity / legal'; Rx = '(?i)\b(licen[cs]es?|licen[cs]ing|terms of (service|use)|privacy polic(y|ies)|legal|copyright|trademarks?|gdpr|public profiles?|social media|press releases?)\b' },
     @{ Name = 'sync / merge rules'; Rx = '(?i)\b(sync(ing|ed|s)?|merge rules?|merge logic|conflict resolution|last-write-wins|outbox)\b' },
     @{ Name = 'the scanner gate / card index'; Rx = '(?i)\b(accept gate|scanner gate|gate constants?|phash|min_margin\w*|near_exact|min_detail|judge\.py|build-card-index|card[- ]index (re)?builds?)\b' },
     @{ Name = 'secrets'; Rx = '(?i)\b(secrets?|api[- ]keys?|passwords?|credentials?|auth(entication)? tokens?|bearer|VITE_\w*(TOKEN|KEY|SECRET))\b|(?<![\w-])\.env\b' },
@@ -2006,7 +2028,8 @@ $script:ViaPolicySensitive = @(
 # problem means Enabled = $false (manual approval), with the reason.
 function Get-AutonomyPolicy {
     param([bool]$Exists = $true, [AllowNull()][AllowEmptyString()][string]$Text = '', [string]$ReadError = '', [string]$Loop = $script:ViaPolicyLoop)
-    $off = { param([string]$Why) [pscustomobject]@{ Enabled = $false; VetoHours = 0; MergeLookHours = 0; IncludeSpecs = $false; Exclude = @(); SetBy = ''; SetOn = ''; Reason = $Why } }
+    $off = { param([string]$Why) [pscustomobject]@{ Enabled = $false; VetoHours = 0; MergeLookHours = 0; IncludeSpecs = $false; Exclude = @(); SetBy = ''; SetOn = ''; Reason = $Why
+            ServerData = [pscustomobject]@{ Enabled = $false; VetoHours = 0; SetBy = ''; SetOn = ''; Reason = 'the policy is off' } } }
     if (-not $Exists) { return (& $off "no innovation/$($script:AutonomyFileName): manual approval only") }
     if ($ReadError) { return (& $off "$($script:AutonomyFileName) unreadable ($(ConvertTo-SafeLine $ReadError 120)): manual approval only (fail closed)") }
     if ([string]::IsNullOrWhiteSpace($Text)) { return (& $off "$($script:AutonomyFileName) is empty: manual approval only (fail closed)") }
@@ -2036,8 +2059,27 @@ function Get-AutonomyPolicy {
     if ($missing.Count -gt 0) { return (& $off "$($script:AutonomyFileName) exclude lacks $($missing -join ', '): manual approval only (fail closed)") }
     if ($unknown.Count -gt 0) { return (& $off "$($script:AutonomyFileName) exclude names $(ConvertTo-SafeLine ($unknown -join ', ') 80), which this loop does not implement: manual approval only (fail closed)") }
     $by = ConvertTo-SafeLine "$($j.setBy)" 40; $on = ConvertTo-SafeLine "$($j.setOn)" 20
-    return [pscustomobject]@{ Enabled = $true; VetoHours = [double]$vh; MergeLookHours = $lh; IncludeSpecs = [bool]$j.includeSpecs; Exclude = @($ex); SetBy = $by; SetOn = $on
-        Reason = "via-policy on (set by $by on $on; veto window $([double]$vh) h; look window before the merge $lh h; specs $(if ($j.includeSpecs) { 'included' } else { 'excluded' }))" }
+    $sd = Get-ServerDataPolicy -Json $j
+    return [pscustomobject]@{ Enabled = $true; VetoHours = [double]$vh; MergeLookHours = $lh; IncludeSpecs = [bool]$j.includeSpecs; Exclude = @($ex); SetBy = $by; SetOn = $on; ServerData = $sd
+        Reason = "via-policy on (set by $by on $on; veto window $([double]$vh) h; look window before the merge $lh h; specs $(if ($j.includeSpecs) { 'included' } else { 'excluded' }); server/data tier $(if ($sd.Enabled) { "on, veto window $($sd.VetoHours) h" } else { 'off' }))" }
+}
+# The server/data tier of the policy (AUTONOMY.json serverData, Ve 2026-12-14, H2). Optional: absent, malformed or
+# enabled false = the tier is off (server/data proposals need Ve's label), the Pages tier is not affected. vetoHours
+# must be 24..168 (Ve decided a 24 h veto window for these; a shorter one is a rule change only Ve makes).
+$script:ServerDataMinVetoHours = 24
+function Get-ServerDataPolicy {
+    param($Json)
+    $off = { param([string]$Why) [pscustomobject]@{ Enabled = $false; VetoHours = 0; SetBy = ''; SetOn = ''; Reason = $Why } }
+    if ($null -eq $Json -or -not ($Json.PSObject.Properties.Name -contains 'serverData')) { return (& $off "no serverData in $($script:AutonomyFileName): server/data proposals need Ve's label") }
+    $s = $Json.serverData
+    if ($null -eq $s -or -not ($s -is [pscustomobject])) { return (& $off "$($script:AutonomyFileName) serverData is not an object: server/data tier off (fail closed)") }
+    $n = @($s.PSObject.Properties.Name)
+    if ($n -notcontains 'enabled' -or -not ($s.enabled -is [bool])) { return (& $off "$($script:AutonomyFileName) serverData.enabled is not true or false: server/data tier off (fail closed)") }
+    if (-not $s.enabled) { return (& $off "server/data tier switched off by Ve ($($script:AutonomyFileName) serverData.enabled: false)") }
+    $vh = $s.vetoHours
+    if (-not ($vh -is [int] -or $vh -is [long] -or $vh -is [double] -or $vh -is [decimal]) -or [double]$vh -lt $script:ServerDataMinVetoHours -or [double]$vh -gt 168) { return (& $off "$($script:AutonomyFileName) serverData.vetoHours must be a number from $($script:ServerDataMinVetoHours) to 168: server/data tier off (fail closed)") }
+    $by = ConvertTo-SafeLine "$($s.setBy)" 40; $on = ConvertTo-SafeLine "$($s.setOn)" 20
+    return [pscustomobject]@{ Enabled = $true; VetoHours = [double]$vh; SetBy = $by; SetOn = $on; Reason = "server/data tier on (set by $by on $on; veto window $([double]$vh) h)" }
 }
 # Get-AutonomyPolicy over a file. Never throws.
 function Read-AutonomyPolicy {
@@ -2111,9 +2153,12 @@ function Test-ViaPolicyDeploy {
 }
 
 # Is the issue's CONTENT covered by the policy (deploy, scope, sensitive areas)? Title + body (HTML comments
-# removed). Returns InScope + Reasons.
+# removed). -ServerData: the policy's server/data tier (Get-ServerDataPolicy); when it is on, a proposal (never a
+# spec) that the Pages tier does not cover may still be covered by the server/data tier (Get-ViaPolicyServerScope).
+# Returns InScope, Tier (pages | server | '' when not covered), Reasons (for the tier the proposal claims: the
+# server/data tier's when "What deploys" names the server and the tier is on, else the Pages tier's), DataLandsIn.
 function Get-ViaPolicyScope {
-    param([string]$Title = '', [string]$Body = '', [bool]$IsSpec = $false)
+    param([string]$Title = '', [string]$Body = '', [bool]$IsSpec = $false, $ServerData = $null)
     $r = New-Object System.Collections.ArrayList
     $b = [regex]::Replace("$Body", '(?s)<!--.*?-->', '')
     if ("$Body" -match $script:ManualRx) { [void]$r.Add('marked Manual / needs Ve') }
@@ -2124,7 +2169,71 @@ function Get-ViaPolicyScope {
     }
     $hits = @(Find-ViaPolicySensitive -Text "$Title`n$b")
     if ($hits.Count -gt 0) { [void]$r.Add("names $($hits -join ', ')") }
-    return [pscustomobject]@{ InScope = ($r.Count -eq 0); Reasons = @($r) }
+    if ($r.Count -eq 0) { return [pscustomobject]@{ InScope = $true; Tier = 'pages'; Reasons = @(); DataLandsIn = '' } }
+    if (-not $IsSpec -and $ServerData -and $ServerData.Enabled) {
+        $s = Get-ViaPolicyServerScope -Title $Title -Body $Body
+        if ($s.InScope) { return [pscustomobject]@{ InScope = $true; Tier = 'server'; Reasons = @(); DataLandsIn = $s.DataLandsIn } }
+        $wd = Get-MdSection -Body $b -Heading 'What deploys'
+        if ($null -ne $wd -and $wd -match $script:ServerTierDeployRx) {
+            return [pscustomobject]@{ InScope = $false; Tier = ''; Reasons = @($s.Reasons | ForEach-Object { "server/data tier: $_" }); DataLandsIn = $s.DataLandsIn }
+        }
+    }
+    return [pscustomobject]@{ InScope = $false; Tier = ''; Reasons = @($r); DataLandsIn = '' }
+}
+
+# ---- the server/data tier (Ve, 2026-12-14, H2) ------------------------------------------------------------------
+# "What deploys" that claims the server/data tier, and what it must not name (no automatic rollback for those).
+$script:ServerTierDeployRx = '(?i)\bpages\s*\+\s*server\b|\bserver\s+only\b'
+$script:ServerTierDeployDenyRx = '(?i)\b(recognition|card[- ]index|funnel|nssm|docker\w*|compose|secrets?|tokens?)\b|(?<![\w-])\.env\b'
+# Where server data may land: what the hourly VM pull (cardlens-vm-pull.ps1: cardlens.db + binder-images) and the
+# nightly cardlens-backup cover. A new file under /data (e.g. price-watch.json) is NOT covered until the pull is.
+$script:ServerTierDataRx = '^(none|cardlens\.db|binder-images)\b'
+# Sensitive areas that stay out of the server/data tier: every area of the Pages tier except server-side stored data
+# shapes and metrics events, plus deleting stored data.
+$script:ServerTierAllowedAreas = @('stored data shapes', 'a metrics event (needs a server deploy)')
+$script:ServerTierExtra = @(
+    @{ Name = 'deleting stored data'; Rx = '(?i)\b(delet\w*|purg\w*|prun\w*|truncat\w*|wip(e|es|ed|ing)|drop(s|ped|ping)?|remov(e|es|ed|ing))\s+(\w+\s+){0,3}(rows?|records?|entries|data|history|snapshots?|tables?|columns?|images?)\b' }
+)
+# One `Key: value` line of the "## Server and data" section ('' when absent). Bullets, bold and quotes are ignored.
+function Get-ServerDataLine {
+    param([string]$Section, [string]$Key)
+    foreach ($ln in @("$Section" -split "`r?`n")) {
+        $t = ($ln -replace '[*_`]', '').Trim().TrimStart('-', '>', ' ').Trim()
+        $m = [regex]::Match($t, ('(?i)^' + [regex]::Escape($Key) + '\s*:\s*(.*)$'))
+        if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    }
+    return ''
+}
+# Is a PROPOSAL covered by the server/data tier? Returns InScope, Reasons, DataLandsIn.
+function Get-ViaPolicyServerScope {
+    param([string]$Title = '', [string]$Body = '')
+    $r = New-Object System.Collections.ArrayList
+    $b = [regex]::Replace("$Body", '(?s)<!--.*?-->', '')
+    if ("$Body" -match $script:ManualRx) { [void]$r.Add('marked Manual / needs Ve') }
+    $wd = Get-MdSection -Body $b -Heading 'What deploys'
+    if ($null -eq $wd) { [void]$r.Add('no "## What deploys" section') }
+    elseif ($wd -notmatch $script:ServerTierDeployRx -and $wd -notmatch '(?i)\bpages\s+only\b') { [void]$r.Add('"What deploys" is not "Pages + server" (or "Pages only")') }
+    elseif ($wd -match $script:ServerTierDeployDenyRx) { [void]$r.Add('"What deploys" names a target without an automatic rollback (recognition, card index, Funnel, NSSM, the Docker image, secrets)') }
+    $sc = Get-MdSection -Body $b -Heading 'Scope'
+    if ($null -eq $sc -or $sc -notmatch '(?i)in scope for the loop') { [void]$r.Add('"Scope" does not say "In scope for the loop"') }
+    $sd = Get-MdSection -Body $b -Heading 'Server and data'
+    $data = ''
+    if ($null -eq $sd) { [void]$r.Add('no "## Server and data" section (Data lands in / Migration / Rollback)') }
+    else {
+        $data = ConvertTo-SafeLine (Get-ServerDataLine -Section $sd -Key 'Data lands in') 80
+        $mig = Get-ServerDataLine -Section $sd -Key 'Migration'
+        $rb = Get-ServerDataLine -Section $sd -Key 'Rollback'
+        if (-not $data) { [void]$r.Add('"Server and data" has no "Data lands in:" line') }
+        elseif ($data -notmatch $script:ServerTierDataRx) { [void]$r.Add("data lands in '$data', which the hourly VM pull and the nightly backup do not cover (only cardlens.db and binder-images are): Manual / needs Ve until they cover it") }
+        if ($mig -notmatch '(?i)^none\b') { [void]$r.Add('"Migration:" is not "none" (a schema migration needs a tested down path: Manual / needs Ve)') }
+        if ($rb -notmatch '(?i)^automatic\b') { [void]$r.Add('"Rollback:" is not "automatic"') }
+    }
+    # the section's own "Migration: none" key is not a migration (only the key word goes; the rest is still scanned)
+    $bs = [regex]::Replace($b, '(?im)^([\s\-*>_]*)migration(\s*\**\s*:\s*\**\s*none\b)', '${1}Down path$2')
+    $hits = @(@(Find-ViaPolicySensitive -Text "$Title`n$bs") | Where-Object { $script:ServerTierAllowedAreas -notcontains $_ })
+    $hits += @(Find-ViaPolicySensitive -Text "$Title`n$bs" -Rules $script:ServerTierExtra -ProtectedPatterns @())
+    if ($hits.Count -gt 0) { [void]$r.Add("names $(@($hits | Select-Object -Unique) -join ', ')") }
+    return [pscustomobject]@{ InScope = ($r.Count -eq 0); Reasons = @($r); DataLandsIn = $data }
 }
 
 function ConvertTo-ViaPolicyUtc {
@@ -2171,8 +2280,9 @@ function Get-ViaPolicyDecision {
     $r = New-Object System.Collections.ArrayList
     $labels = @(Get-IssueLabelNames $Issue)
     $isSpec = ($labels -contains $script:SpecLabel)
-    $noticedAt = ''; $dueAt = ''; $cid = [long]0
-    $mk = { param([string]$S) [pscustomobject]@{ Status = $S; Eligible = ($S -eq 'due'); NoticedAt = $noticedAt; DueAt = $dueAt; CommentId = $cid; Spec = $isSpec; Reasons = @($r) } }
+    $noticedAt = ''; $dueAt = ''; $cid = [long]0; $tier = ''; $tierHours = [double]0; $dataIn = ''
+    $mk = { param([string]$S) [pscustomobject]@{ Status = $S; Eligible = ($S -eq 'due'); NoticedAt = $noticedAt; DueAt = $dueAt; CommentId = $cid; Spec = $isSpec; Reasons = @($r)
+            Tier = $tier; VetoHours = $tierHours; DataLandsIn = $dataIn } }
     if ($null -eq $Policy -or -not $Policy.Enabled) { $why = 'no policy'; if ($Policy) { $why = "$($Policy.Reason)" }; [void]$r.Add($why); return (& $mk 'off') }
     $body = "$($Issue.body)"
     if ($labels -contains 'approved') { [void]$r.Add("has Ve's approved label (label approval)"); return (& $mk 'not-applicable') }
@@ -2198,9 +2308,18 @@ function Get-ViaPolicyDecision {
     if ($labels -contains 'loop:failed') { [void]$r.Add('has label loop:failed (via-policy gives no automatic retry)') }
     if ($labels -contains 'loop:deployed') { [void]$r.Add('has label loop:deployed') }
     # 3. scope
-    $sc = Get-ViaPolicyScope -Title "$($Issue.title)" -Body $body -IsSpec $isSpec
+    $sdp = $null; if ($Policy.PSObject.Properties.Name -contains 'ServerData') { $sdp = $Policy.ServerData }
+    $sc = Get-ViaPolicyScope -Title "$($Issue.title)" -Body $body -IsSpec $isSpec -ServerData $sdp
     foreach ($x in $sc.Reasons) { [void]$r.Add($x) }
     if ($r.Count -gt 0) { return (& $mk 'ineligible') }
+    # the tier decides the veto window: Pages vetoHours, server/data serverData.vetoHours (24 h or more). A record
+    # noticed as server/data keeps the longer window even if the rules later read it as Pages.
+    $tier = "$($sc.Tier)"; $dataIn = "$($sc.DataLandsIn)"
+    if ($Record -and "$($Record.tier)" -eq 'server' -and $tier -ne 'server') {
+        if (-not ($sdp -and $sdp.Enabled)) { [void]$r.Add('noticed as a server/data change, but the server/data tier is off now'); return (& $mk 'ineligible') }
+        $tier = 'server'
+    }
+    $tierHours = $(if ($tier -eq 'server') { [double]$sdp.VetoHours } else { [double]$Policy.VetoHours })
     # 5. the notice
     if ($null -eq $Record -or -not "$($Record.noticedAt)") {
         if (Find-ViaPolicyNotice -Comments $Comments -Owner $Owner -Marker $Marker) { [void]$r.Add('a via-policy notice comment is on the issue but the runner has no record of it (fail closed)'); return (& $mk 'voided') }
@@ -2209,7 +2328,7 @@ function Get-ViaPolicyDecision {
     $nt = ConvertTo-ViaPolicyUtc $Record.noticedAt
     if ($null -eq $nt) { [void]$r.Add('the runner''s notice record has no readable time (fail closed)'); return (& $mk 'voided') }
     $noticedAt = $nt.ToString('o'); $cid = [long]0; try { $cid = [long]$Record.commentId } catch { }
-    $due = $nt.AddHours([double]$Policy.VetoHours); $dueAt = $due.ToString('o')
+    $due = $nt.AddHours($tierHours); $dueAt = $due.ToString('o')
     if ($cid -le 0 -or -not (Find-ViaPolicyNotice -Comments $Comments -Owner $Owner -Marker $Marker -CommentId $cid)) { [void]$r.Add("the runner's notice comment ($cid) is no longer on the issue (fail closed)"); return (& $mk 'voided') }
     $ed = ConvertTo-ViaPolicyUtc $EditedAt
     if ($ed -and $ed -gt $nt) { [void]$r.Add("body edited at $EditedAt, after the policy notice; approve it by hand if it should still be built"); return (& $mk 'voided') }
@@ -2221,7 +2340,11 @@ function Get-ViaPolicyDecision {
 
 # The ONE comment the runner posts when an issue first becomes eligible. $DueUtc: notice time + vetoHours.
 function Format-ViaPolicyNotice {
-    param($DueUtc, [string]$Who = 'Ve', [string]$Marker = '<!-- innovation-loop -->')
+    param($DueUtc, [string]$Who = 'Ve', [string]$Marker = '<!-- innovation-loop -->', [string]$Tier = 'pages', [double]$VetoHours = 0, [string]$DataLandsIn = '')
+    if ($Tier -eq 'server') {
+        return "$Marker`n$($script:ViaPolicyMarker)`nAuto-approves via $Who's policy at $(Format-ViaPolicyTime $DueUtc) unless you comment ``/hold``. **Server/data change** ($([double]$VetoHours) h veto window). Policy: innovation/$($script:AutonomyFileName) (serverData)`n`n" +
+            "<sub>The loop's own proposal; it deploys the server. Data lands in: $(ConvertTo-SafeLine $DataLandsIn 80) (covered by the hourly VM pull and the nightly backup); no schema migration; the server deploy copies the database first and puts the previous version back by itself if verification fails. Nothing here touches money, secrets, public identity or deletes data (checked by gate-rules.ps1 Get-ViaPolicyServerScope). Adding ``approved`` yourself builds it at once; closing it rejects it; editing the body after this notice cancels the auto-approval.</sub>`n"
+    }
     return "$Marker`n$($script:ViaPolicyMarker)`nAuto-approves via $Who's policy at $(Format-ViaPolicyTime $DueUtc) unless you comment ``/hold``. Policy: innovation/$($script:AutonomyFileName)`n`n" +
         "<sub>The loop's own proposal, Pages only, outside the server, stored data and protected areas (checked by gate-rules.ps1 Get-ViaPolicyDecision). Adding ``approved`` yourself builds it at once; closing it rejects it; editing the body after this notice cancels the auto-approval.</sub>`n"
 }
@@ -2272,6 +2395,8 @@ function Update-ViaPolicyState {
         $prev = $null; if ($old.ContainsKey($n)) { $prev = $old[$n] }
         $st = "$($e.status)"; $nAt = "$($e.noticedAt)"; $dAt = "$($e.dueAt)"; $cid = [long]0; try { $cid = [long]$e.commentId } catch { }
         if ($Posted.ContainsKey($n)) { $p = $Posted[$n]; $st = 'waiting'; $nAt = "$($p.noticedAt)"; $dAt = "$($p.dueAt)"; $cid = [long]$p.commentId }
+        $eTier = "$(& $get ([pscustomobject]$e) 'tier')"; $eHours = & $get ([pscustomobject]$e) 'vetoHours'; $eData = "$(& $get ([pscustomobject]$e) 'dataLandsIn')"
+        if ($Posted.ContainsKey($n) -and $Posted[$n].ContainsKey('tier')) { $eTier = "$($Posted[$n].tier)" }
         if (-not $prev -and -not $Posted.ContainsKey($n)) { continue }   # never noticed: nothing to keep
         if ($prev -and -not $nAt) { $nAt = "$(& $get $prev 'noticedAt')"; $dAt = "$(& $get $prev 'dueAt')"; try { $cid = [long](& $get $prev 'commentId') } catch { } }
         $pst = "$(& $get $prev 'status')"
@@ -2281,7 +2406,8 @@ function Update-ViaPolicyState {
         $rec = [ordered]@{ issue = $n; title = (ConvertTo-SafeLine "$($e.title)" 120); spec = [bool]$e.spec; status = $st; noticedAt = $nAt; dueAt = $dAt; commentId = $cid
             reasons = @(@($e.reasons) | Where-Object { $_ } | ForEach-Object { ConvertTo-SafeLine "$_" 200 } | Select-Object -First 4)
             statusAt = $(if ($pst -eq $st -and $prev) { "$(& $get $prev 'statusAt')" } else { $now }); url = $(if ($Repo) { "https://github.com/$Repo/issues/$n" } else { '' })
-            approvedAt = "$(& $get $prev 'approvedAt')"; outcome = "$(& $get $prev 'outcome')"; runId = "$(& $get $prev 'runId')"; preview = (& $get $prev 'preview'); mergeAt = '' }
+            approvedAt = "$(& $get $prev 'approvedAt')"; outcome = "$(& $get $prev 'outcome')"; runId = "$(& $get $prev 'runId')"; preview = (& $get $prev 'preview'); mergeAt = ''
+            tier = $(if ($eTier) { $eTier } else { "$(& $get $prev 'tier')" }); vetoHours = $(if ($eHours) { [double]$eHours } else { & $get $prev 'vetoHours' }); dataLandsIn = $(if ($eData) { $eData } else { "$(& $get $prev 'dataLandsIn')" }) }
         if ($Previews.ContainsKey($n)) { $rec.preview = $Previews[$n] }
         if ($Parked.ContainsKey($n) -and -not $Outcomes.ContainsKey($n)) { $rec.mergeAt = "$($Parked[$n].mergeAt)"; if ("$($Parked[$n].url)" -and $null -eq $rec.preview) { $rec.preview = [ordered]@{ status = 'up'; url = "$($Parked[$n].url)"; pr = [int]$Parked[$n].pr; headSha = "$($Parked[$n].sha)"; mergeAt = "$($Parked[$n].mergeAt)" } } }
         if ($st -eq 'due' -and -not $rec.approvedAt) { $rec.approvedAt = $dAt }
@@ -2310,7 +2436,11 @@ function Update-ViaPolicyState {
     $next = @($recs | Where-Object { $_.status -eq 'waiting' -and $_.dueAt } | ForEach-Object { ConvertTo-ViaPolicyUtc $_.dueAt } | Where-Object { $_ } | Sort-Object | Select-Object -First 1)
     $nextM = @($recs | Where-Object { $_.status -eq 'parked' -and "$($_.mergeAt)" } | ForEach-Object { ConvertTo-ViaPolicyUtc $_.mergeAt } | Where-Object { $_ } | Sort-Object | Select-Object -First 1)
     $pol = [ordered]@{ enabled = $false; reason = 'unknown' }
-    if ($Policy) { $pol = [ordered]@{ enabled = [bool]$Policy.Enabled; vetoHours = $Policy.VetoHours; mergeLookHours = $(if ($Policy.PSObject.Properties.Name -contains 'MergeLookHours') { $Policy.MergeLookHours } else { 0 }); includeSpecs = [bool]$Policy.IncludeSpecs; setBy = $Policy.SetBy; setOn = $Policy.SetOn; reason = "$($Policy.Reason)"; file = "innovation/$($script:AutonomyFileName)" } }
+    if ($Policy) {
+        $sdx = $null; if ($Policy.PSObject.Properties.Name -contains 'ServerData') { $sdx = $Policy.ServerData }
+        $pol = [ordered]@{ enabled = [bool]$Policy.Enabled; vetoHours = $Policy.VetoHours; mergeLookHours = $(if ($Policy.PSObject.Properties.Name -contains 'MergeLookHours') { $Policy.MergeLookHours } else { 0 }); includeSpecs = [bool]$Policy.IncludeSpecs; setBy = $Policy.SetBy; setOn = $Policy.SetOn; reason = "$($Policy.Reason)"; file = "innovation/$($script:AutonomyFileName)"
+            serverData = [ordered]@{ enabled = [bool]($sdx -and $sdx.Enabled); vetoHours = $(if ($sdx) { $sdx.VetoHours } else { 0 }); reason = $(if ($sdx) { "$($sdx.Reason)" } else { 'not set' }) } }
+    }
     $file = [ordered]@{ schema = 1; loop = $Loop; repo = $Repo; updatedAt = $now; runId = $RunId; policy = $pol
         nextDueAt = $(if ($next.Count -gt 0) { $next[0].ToString('o') } else { '' })
         nextMergeAt = $(if ($nextM.Count -gt 0) { $nextM[0].ToString('o') } else { '' }); issues = @($recs) }
@@ -2323,7 +2453,7 @@ function Format-ViaPolicyLine {
     $e = @($Entries | Where-Object { $_ })
     $parts = @()
     $due = @($e | Where-Object { $_.status -eq 'due' }); if ($due.Count) { $parts += "approved via Ve's standing policy: $(@($due | ForEach-Object { "#$($_.issue)" }) -join ' ')" }
-    $w = @($e | Where-Object { $_.status -eq 'waiting' }); if ($w.Count) { $parts += "waiting out the veto window: $(@($w | ForEach-Object { "#$($_.issue) (auto-approves $(Format-ViaPolicyTime $_.dueAt))" }) -join ', ')" }
+    $w = @($e | Where-Object { $_.status -eq 'waiting' }); if ($w.Count) { $parts += "waiting out the veto window: $(@($w | ForEach-Object { "#$($_.issue)$(if ("$($_.tier)" -eq 'server') { ' [server/data]' }) (auto-approves $(Format-ViaPolicyTime $_.dueAt))" }) -join ', ')" }
     $nn = @($e | Where-Object { $_.status -eq 'needs-notice' }); if ($nn.Count) { $parts += "notice to post: $(@($nn | ForEach-Object { "#$($_.issue)" }) -join ' ')" }
     $hv = @($e | Where-Object { $_.status -in @('held', 'voided') }); if ($hv.Count) { $parts += "held or voided: $(@($hv | ForEach-Object { "#$($_.issue) ($($_.status))" }) -join ', ')" }
     if ($parts.Count -eq 0) { return '' }
