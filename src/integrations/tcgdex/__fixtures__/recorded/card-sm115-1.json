@@ -1,0 +1,100 @@
+{
+  "category": "Pokemon",
+  "id": "sm115-1",
+  "illustrator": "tetsuya koizumi",
+  "image": "https://assets.tcgdex.net/en/sm/sm115/1",
+  "localId": "1",
+  "name": "Caterpie",
+  "rarity": "Common",
+  "set": {
+    "cardCount": {
+      "official": 68,
+      "total": 69
+    },
+    "id": "sm115",
+    "logo": "https://assets.tcgdex.net/en/sm/sm115/logo",
+    "name": "Hidden Fates",
+    "symbol": "https://assets.tcgdex.net/univ/sm/sm115/symbol"
+  },
+  "variants": {
+    "firstEdition": false,
+    "holo": false,
+    "normal": true,
+    "reverse": false,
+    "wPromo": false
+  },
+  "variants_detailed": [
+    {
+      "type": "normal",
+      "size": "standard",
+      "variantId": "generated"
+    }
+  ],
+  "dexId": [10],
+  "hp": 60,
+  "types": ["Grass"],
+  "description": "Perhaps because it would like to grow up quickly, it has a voracious appetite, eating a hundred leaves a day.",
+  "stage": "Basic",
+  "attacks": [
+    {
+      "cost": ["Grass"],
+      "name": "Tackle",
+      "damage": 10
+    }
+  ],
+  "weaknesses": [
+    {
+      "type": "Fire",
+      "value": "×2"
+    }
+  ],
+  "retreat": 1,
+  "legal": {
+    "standard": false,
+    "expanded": true
+  },
+  "updated": "2026-08-20T22:01:16+01:00",
+  "thirdParty": {
+    "cardmarket": 394607,
+    "tcgplayer": 197643
+  },
+  "pricing": {
+    "cardmarket": {
+      "updated": "2026-12-14T12:23:52.553Z",
+      "unit": "EUR",
+      "idProduct": 394607,
+      "avg": 0.06,
+      "low": 0.02,
+      "trend": 0.05,
+      "avg1": 0.05,
+      "avg7": 0.07,
+      "avg30": 0.06,
+      "avg-holo": 0.3,
+      "low-holo": 0.08,
+      "trend-holo": 0.25,
+      "avg1-holo": 0.4,
+      "avg7-holo": 0.18,
+      "avg30-holo": 0.29
+    },
+    "tcgplayer": {
+      "unit": "USD",
+      "updated": "2026-12-14T12:24:03.930Z",
+      "normal": {
+        "productId": 197643,
+        "lowPrice": 0.01,
+        "midPrice": 0.2,
+        "highPrice": 18.82,
+        "marketPrice": 0.17,
+        "directLowPrice": 0.05
+      },
+      "reverse-holofoil": {
+        "productId": 197643,
+        "lowPrice": 0.15,
+        "midPrice": 0.37,
+        "highPrice": 19.56,
+        "marketPrice": 0.36,
+        "directLowPrice": null
+      }
+    }
+  }
+}

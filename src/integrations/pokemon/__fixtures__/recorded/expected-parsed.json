@@ -1,0 +1,278 @@
+{
+  "card": {
+    "data": {
+      "id": "sv3pt5-6",
+      "name": "Charizard ex",
+      "supertype": "Pokémon",
+      "subtypes": ["Stage 2", "ex"],
+      "number": "6",
+      "artist": "PLANETA Mochizuki",
+      "rarity": "Double Rare",
+      "nationalPokedexNumbers": [6],
+      "set": {
+        "id": "sv3pt5",
+        "name": "151",
+        "series": "Scarlet & Violet",
+        "releaseDate": "2023/09/22",
+        "total": 207,
+        "printedTotal": 165
+      },
+      "images": {
+        "small": "https://images.pokemontcg.io/sv3pt5/6.png",
+        "large": "https://images.pokemontcg.io/sv3pt5/6_hires.png"
+      },
+      "tcgplayer": {
+        "url": "https://prices.pokemontcg.io/tcgplayer/sv3pt5-6",
+        "updatedAt": "2026/10/15",
+        "prices": {
+          "holofoil": {
+            "low": 5.75,
+            "mid": 8.99,
+            "high": 229.02,
+            "market": 8.02,
+            "directLow": 9.44
+          }
+        }
+      },
+      "cardmarket": {
+        "url": "https://prices.pokemontcg.io/cardmarket/sv3pt5-6",
+        "updatedAt": "2026/03/11",
+        "prices": {
+          "averageSellPrice": 6.88,
+          "lowPrice": 3.49,
+          "trendPrice": 7.3,
+          "germanProLow": 0,
+          "suggestedPrice": 0,
+          "reverseHoloSell": 0,
+          "reverseHoloLow": 0,
+          "reverseHoloTrend": 0,
+          "lowPriceExPlus": 3.49,
+          "avg1": 7.29,
+          "avg7": 7.28,
+          "avg30": 6.85,
+          "reverseHoloAvg1": 0,
+          "reverseHoloAvg7": 0,
+          "reverseHoloAvg30": 0
+        }
+      }
+    }
+  },
+  "search": {
+    "data": [
+      {
+        "id": "sv3pt5-6",
+        "name": "Charizard ex",
+        "supertype": "Pokémon",
+        "subtypes": ["Stage 2", "ex"],
+        "number": "6",
+        "artist": "PLANETA Mochizuki",
+        "rarity": "Double Rare",
+        "nationalPokedexNumbers": [6],
+        "set": {
+          "id": "sv3pt5",
+          "name": "151",
+          "series": "Scarlet & Violet",
+          "releaseDate": "2023/09/22",
+          "total": 207,
+          "printedTotal": 165
+        },
+        "images": {
+          "small": "https://images.pokemontcg.io/sv3pt5/6.png",
+          "large": "https://images.pokemontcg.io/sv3pt5/6_hires.png"
+        },
+        "tcgplayer": {
+          "url": "https://prices.pokemontcg.io/tcgplayer/sv3pt5-6",
+          "updatedAt": "2026/10/15",
+          "prices": {
+            "holofoil": {
+              "low": 5.75,
+              "mid": 8.99,
+              "high": 229.02,
+              "market": 8.02,
+              "directLow": 9.44
+            }
+          }
+        },
+        "cardmarket": {
+          "url": "https://prices.pokemontcg.io/cardmarket/sv3pt5-6",
+          "updatedAt": "2026/03/11",
+          "prices": {
+            "averageSellPrice": 6.88,
+            "lowPrice": 3.49,
+            "trendPrice": 7.3,
+            "germanProLow": 0,
+            "suggestedPrice": 0,
+            "reverseHoloSell": 0,
+            "reverseHoloLow": 0,
+            "reverseHoloTrend": 0,
+            "lowPriceExPlus": 3.49,
+            "avg1": 7.29,
+            "avg7": 7.28,
+            "avg30": 6.85,
+            "reverseHoloAvg1": 0,
+            "reverseHoloAvg7": 0,
+            "reverseHoloAvg30": 0
+          }
+        }
+      },
+      {
+        "id": "sv3pt5-183",
+        "name": "Charizard ex",
+        "supertype": "Pokémon",
+        "subtypes": ["Stage 2", "ex"],
+        "number": "183",
+        "artist": "PLANETA Mochizuki",
+        "rarity": "Ultra Rare",
+        "nationalPokedexNumbers": [6],
+        "set": {
+          "id": "sv3pt5",
+          "name": "151",
+          "series": "Scarlet & Violet",
+          "releaseDate": "2023/09/22",
+          "total": 207,
+          "printedTotal": 165
+        },
+        "images": {
+          "small": "https://images.pokemontcg.io/sv3pt5/183.png",
+          "large": "https://images.pokemontcg.io/sv3pt5/183_hires.png"
+        },
+        "tcgplayer": {
+          "url": "https://prices.pokemontcg.io/tcgplayer/sv3pt5-183",
+          "updatedAt": "2026/10/15",
+          "prices": {
+            "holofoil": {
+              "low": 32.54,
+              "mid": 42.19,
+              "high": 1037.03,
+              "market": 36.85,
+              "directLow": 38.25
+            }
+          }
+        },
+        "cardmarket": {
+          "url": "https://prices.pokemontcg.io/cardmarket/sv3pt5-183",
+          "updatedAt": "2025/11/18",
+          "prices": {
+            "averageSellPrice": 37.57,
+            "lowPrice": 26.5,
+            "trendPrice": 39.14,
+            "germanProLow": 0,
+            "suggestedPrice": 0,
+            "reverseHoloSell": 0,
+            "reverseHoloLow": 0,
+            "reverseHoloTrend": 0,
+            "lowPriceExPlus": 26.5,
+            "avg1": 60,
+            "avg7": 36.59,
+            "avg30": 37.61,
+            "reverseHoloAvg1": 0,
+            "reverseHoloAvg7": 0,
+            "reverseHoloAvg30": 0
+          }
+        }
+      },
+      {
+        "id": "sv3pt5-199",
+        "name": "Charizard ex",
+        "supertype": "Pokémon",
+        "subtypes": ["Stage 2", "ex"],
+        "number": "199",
+        "artist": "miki kudo",
+        "rarity": "Special Illustration Rare",
+        "nationalPokedexNumbers": [6],
+        "set": {
+          "id": "sv3pt5",
+          "name": "151",
+          "series": "Scarlet & Violet",
+          "releaseDate": "2023/09/22",
+          "total": 207,
+          "printedTotal": 165
+        },
+        "images": {
+          "small": "https://images.pokemontcg.io/sv3pt5/199.png",
+          "large": "https://images.pokemontcg.io/sv3pt5/199_hires.png"
+        },
+        "tcgplayer": {
+          "url": "https://prices.pokemontcg.io/tcgplayer/sv3pt5-199",
+          "updatedAt": "2026/10/15",
+          "prices": {
+            "holofoil": {
+              "low": 296,
+              "mid": 354.07,
+              "high": 10000,
+              "market": 323.37,
+              "directLow": 329.38
+            }
+          }
+        },
+        "cardmarket": {
+          "url": "https://prices.pokemontcg.io/cardmarket/sv3pt5-199",
+          "updatedAt": "2025/11/18",
+          "prices": {
+            "averageSellPrice": 273.51,
+            "lowPrice": 170,
+            "trendPrice": 235.71,
+            "germanProLow": 0,
+            "suggestedPrice": 0,
+            "reverseHoloSell": 0,
+            "reverseHoloLow": 0,
+            "reverseHoloTrend": 0,
+            "lowPriceExPlus": 183.99,
+            "avg1": 233.5,
+            "avg7": 273.75,
+            "avg30": 272.73,
+            "reverseHoloAvg1": 0,
+            "reverseHoloAvg7": 0,
+            "reverseHoloAvg30": 0
+          }
+        }
+      }
+    ],
+    "page": 1,
+    "pageSize": 3,
+    "count": 3,
+    "totalCount": 3
+  },
+  "sets": {
+    "data": [
+      {
+        "id": "me6",
+        "name": "Delta Reign",
+        "series": "Mega Evolution",
+        "releaseDate": "2026/11/06",
+        "total": 141,
+        "printedTotal": 103,
+        "ptcgoCode": "DLR",
+        "images": {
+          "symbol": "https://images.scrydex.com/pokemon/me6-symbol/symbol",
+          "logo": "https://images.scrydex.com/pokemon/me6-logo/logo"
+        }
+      },
+      {
+        "id": "me55c",
+        "name": "30th Celebration: Classic Collection",
+        "series": "Mega Evolution",
+        "releaseDate": "2026/09/16",
+        "total": 30,
+        "ptcgoCode": "30C",
+        "images": {
+          "symbol": "https://images.scrydex.com/pokemon/me55c-symbol/symbol",
+          "logo": "https://images.scrydex.com/pokemon/me55c-logo/logo"
+        }
+      },
+      {
+        "id": "me55",
+        "name": "30th Celebration",
+        "series": "Mega Evolution",
+        "releaseDate": "2026/09/16",
+        "total": 161,
+        "printedTotal": 128,
+        "ptcgoCode": "30C",
+        "images": {
+          "symbol": "https://images.scrydex.com/pokemon/me55-symbol/symbol",
+          "logo": "https://images.scrydex.com/pokemon/me55-logo/logo"
+        }
+      }
+    ]
+  }
+}
