@@ -906,11 +906,11 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
      `## Server and data` section says `Data lands in:` none, cardlens.db or binder-images, `Migration: none` and
      `Rollback: automatic`, Scope is "In scope for the loop", and it names none of the Manual classes above (server-side
      stored data shapes and metrics events are fine here).
-   Either is built after its window unless Ve comments `/hold`. So write "What deploys", Risk and "Server and data"
-   exactly: never "Pages only" for a change that needs the server, never "Migration: none" for a change that alters the
-   schema, never a covered location for data that lands elsewhere; name any data, sync or gate change plainly. A
-   misdeclared proposal is refused at build time (section 3 step 3) and wastes a slot. The runner posts the notice; you
-   never comment about the policy and never write `AUTONOMY.json`.
+     Either is built after its window unless Ve comments `/hold`. So write "What deploys", Risk and "Server and data"
+     exactly: never "Pages only" for a change that needs the server, never "Migration: none" for a change that alters the
+     schema, never a covered location for data that lands elsewhere; name any data, sync or gate change plainly. A
+     misdeclared proposal is refused at build time (section 3 step 3) and wastes a slot. The runner posts the notice; you
+     never comment about the policy and never write `AUTONOMY.json`.
 
 7. **A spec** is opened with
    `gh issue create -R vekbui96/cardlens --title "Spec: <feature>" --label loop:proposal --label loop:spec --body-file <file>`.
