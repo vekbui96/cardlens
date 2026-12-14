@@ -19,7 +19,13 @@ import { BinderImageStore, ImageTooLargeError, MAX_IMAGE_BYTES } from "./binderI
 import { callRecogniser, recogniserHealth, MAX_IMAGE_BYTES as MAX_RECOGNITION_BYTES } from "./recognition.ts";
 import { MetricsStore, metricsRouter } from "./metricsStore.ts";
 import { MaultClient } from "./mault.ts";
-import { ValueHistoryJob, ValueHistoryStore, valueHistoryRouter } from "./valueHistory.ts";
+import {
+  ValueHistoryJob,
+  ValueHistoryStore,
+  valueHistoryRouter,
+  type ValuationSources,
+} from "./valueHistory.ts";
+import { PriceWatchJob, PriceWatchStore, priceWatchRouter } from "./priceWatch.ts";
 import { defaultDbPath, defaultStoreFactory, storeBackend } from "./stores.ts";
 import { CardIndexLookup } from "./cardIndexLookup.ts";
 import { bearerToken, corsPolicy, listenHost, originAllowed, tokenMatches, trustProxy } from "./security.ts";
@@ -85,6 +91,12 @@ const METRICS_FILE = process.env.METRICS_FILE ?? join(dirname(COLLECTION_FILE), 
  */
 const VALUE_HISTORY_FILE =
   process.env.VALUE_HISTORY_FILE ?? join(dirname(COLLECTION_FILE), "value-history.json");
+/**
+ * Watched cards' daily prices (#433, server/priceWatch.ts). Beside value history for the same
+ * reasons; in the container that is the /data volume (COLLECTION_FILE=/data/collection.json),
+ * so no compose change. A JSON file, never a SQLite table: no schema change to roll back.
+ */
+const PRICE_WATCH_FILE = process.env.PRICE_WATCH_FILE ?? join(dirname(COLLECTION_FILE), "price-watch.json");
 /**
  * `CARDLENS_STORE=json|sqlite` (server/stores.ts), default json. The irreplaceable stores
  * (collection, binders, shares, metrics, value history) live in these JSON files, or in one
@@ -169,6 +181,8 @@ export interface AppOptions {
   targetToken?: string;
   /** Express `trust proxy` (security.ts trustProxy). Default: TRUSTED_PROXIES, else loopback. */
   trustProxy?: string;
+  /** Watched cards' prices (server/priceWatch.ts). Default: PRICE_WATCH_FILE, opened on first use. */
+  priceWatch?: PriceWatchStore;
 }
 
 export function createApp(
@@ -350,6 +364,19 @@ export function createApp(
   });
 
   own.use(valueHistoryRouter(valueHistory, { auth: requireToken, limiter: collectionLimiter }));
+  /**
+   * Price watch (#433): owner only, under the value-history prefix so the split's edge routing
+   * already sends it here. The store opens its file on first use, never in the public role.
+   */
+  const priceWatch = options.priceWatch ?? new PriceWatchStore(PRICE_WATCH_FILE);
+  let priceWatchJob: PriceWatchJob | null = null;
+  own.use(
+    priceWatchRouter(priceWatch, {
+      auth: requireToken,
+      limiter: collectionLimiter,
+      onChange: () => priceWatchJob?.soon(),
+    }),
+  );
 
   own.post(
     "/api/collection/merge",
@@ -1068,14 +1095,18 @@ export function createApp(
       if (names.size === 0) setNames = null; // try the list again next run
       return names.get(setId) ?? "";
     };
-    new ValueHistoryJob(valueHistory, () => collection.all(), {
+    const sources: ValuationSources = {
       async printings(setId) {
         const name = await nameOf(setId);
         if (!name) return null;
         return (await printingsStore.get(setId, name)).value?.byNumber ?? null;
       },
       catalogPrices: (setId) => catalogPrices.get(setId),
-    }).start();
+    };
+    new ValueHistoryJob(valueHistory, () => collection.all(), sources).start();
+    // Watched cards' prices, through the same sources and caches (#433).
+    priceWatchJob = new PriceWatchJob(priceWatch, sources);
+    priceWatchJob.start();
   }
 
   /** Stream a catalog path straight to a client. */

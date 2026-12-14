@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -120,9 +120,21 @@ describe("two processes on one database", () => {
       ["POST", "/api/share", { setId: "sv1", setName: "S" }],
       ["GET", "/api/share", undefined],
       ["GET", "/api/value-history", undefined],
+      ["GET", "/api/value-history/watch", undefined],
+      ["POST", "/api/value-history/watch", { watched: ["sv1-1"] }],
     ] as const) {
       expect((await call(pub, method, path, body)).status, `${method} ${path}`).toBe(404);
     }
+  });
+
+  it("the owner process keeps the price watch list in its own file beside the data (#433)", async () => {
+    const written = await json<{ watched: string[] }>(
+      call(owner, "POST", "/api/value-history/watch", { watched: ["sv1-1"] }),
+    );
+    expect(written.watched).toEqual(["sv1-1"]);
+    const read = await json<{ watched: string[] }>(call(owner, "GET", "/api/value-history/watch"));
+    expect(read.watched).toEqual(["sv1-1"]);
+    expect(existsSync(join(dir, "price-watch.json"))).toBe(true);
   });
 
   it("the owner process does not run the companion relay (its sessions live in one process)", async () => {

@@ -26,6 +26,7 @@ import {
 } from "../../primitives/index.ts";
 import { printingsOf } from "./printings.ts";
 import { WantCardToggle } from "./WantCardToggle.tsx";
+import { WatchCardToggle } from "./WatchCardToggle.tsx";
 import {
   neighbours,
   readBrowseList,
@@ -305,6 +306,7 @@ function CardDetailsBody({ cardId, summary }: CardDetailsScreenProps) {
                 {favorited ? "★ Favourite" : "☆ Favourite"}
               </Chip>
               <WantCardToggle cardId={cardId} />
+              <WatchCardToggle cardId={cardId} />
               <Chip onPress={() => openResults(card.name)}>More cards named {card.name}</Chip>
             </Row>
             {/* The Want list leaves owned cards out. The line is always there,
