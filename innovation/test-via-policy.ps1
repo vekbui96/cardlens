@@ -66,9 +66,11 @@ Check (-not (Get-ViaPolicyScope -Body (PBody -Scope '**Manual / needs Ve**: touc
 Check (-not (Get-ViaPolicyScope -Body (PBody -Scope 'Probably fine.')).InScope) 'Scope not "In scope for the loop" -> not covered'
 $cases = @(
     @('Changes the stored shape of binder slots.', 'stored data shapes'),
-    @('Adds a migration for old rows.', 'stored data shapes'),
-    @('Bumps the cache version for sets.', 'stored data shapes'),
-    @('Writes tombstones for removed cards.', 'stored data shapes'),
+    @('Adds a migration for old rows.', 'a schema migration'),
+    @('Bumps the cache version for sets.', 'device-side stored data'),
+    @('Writes tombstones for removed cards.', 'device-side stored data'),
+    @('Moves the price lookup to a paid API plan.', 'money / paid services'),
+    @('Adds a privacy policy page.', 'public identity / legal'),
     @('Changes how sync resolves two devices.', 'sync / merge rules'),
     @('Tweaks the merge rule for binders.', 'sync / merge rules'),
     @('Lowers MIN_MARGIN by one.', 'the scanner gate / card index'),
@@ -240,6 +242,71 @@ $v2 = Get-ViaSpecDecision -Slice $bad -Spec $vsSpec -SpecCheck $chk -Issues @($v
 Check (-not $v2.Eligible -and ($v2.Reasons -join ' ') -match "approved via Ve's policy") 'a server slice of a spec approved via policy -> not auto-approved (Ve approves it by hand)'
 $v3 = Get-ViaSpecDecision -Slice $bad -Spec $vsSpec -SpecCheck $chk -Issues @($vsSpec, $bad) -Owner $owner -Marker $mk
 Check ($v3.Eligible) 'the same slice of a spec Ve approved by label follows the old via-spec rule'
+
+# ---- the server/data tier (Ve, 2026-12-14, H2) ------------------------------------------------------------------
+$sdGood = $good.Replace('"setOn":"2026-11-23"}', '"setOn":"2026-11-23","serverData":{"enabled":true,"vetoHours":24,"setBy":"vekbui96","setOn":"2026-12-14"}}')
+$ps = Get-AutonomyPolicy -Text $sdGood
+Check ($ps.Enabled -and $ps.ServerData.Enabled -and $ps.ServerData.VetoHours -eq 24) "serverData on, 24 h ($($ps.Reason))"
+Check (-not $p.ServerData.Enabled -and $p.Enabled) 'no serverData -> the server/data tier is off, the Pages tier stays on'
+Check (-not (Get-AutonomyPolicy -Text ($sdGood.Replace('"vetoHours":24', '"vetoHours":1'))).ServerData.Enabled) 'a server/data veto window under 24 h -> tier off (fail closed)'
+Check (-not (Get-AutonomyPolicy -Text ($sdGood.Replace('"vetoHours":24', '"vetoHours":"24"'))).ServerData.Enabled) 'a server/data veto window as a string -> tier off'
+Check (-not (Get-AutonomyPolicy -Text ($sdGood.Replace('"serverData":{"enabled":true', '"serverData":{"enabled":false'))).ServerData.Enabled) 'serverData.enabled false -> tier off'
+Check ((Get-AutonomyPolicy -Text ($sdGood.Replace('"serverData":{"enabled":true', '"serverData":{"enabled":"yes"'))).Enabled) 'a malformed serverData turns off only the tier, not the Pages policy'
+function SBody { param([string]$Deploys = 'Pages + server (files: server/priceAlerts.ts, src/v2/screens/home/Home.tsx).', [string]$Data = 'cardlens.db (existing value_history rows; a new optional field in the JSON payload)', [string]$Mig = 'none', [string]$Rb = 'automatic (the server deploy copies the database first and restores the previous image if verification fails)', [string]$What = 'A price-change badge on Home, read from a new server route.', [string]$Risk = 'Adds a field to the stored data shape of value history rows; older code ignores it.', [switch]$NoSection)
+    $sec = ''; if (-not $NoSection) { $sec = "## Server and data`n- Data lands in: $Data`n- Backup: hourly VM pull + nightly cardlens-backup`n- Migration: $Mig`n- Rollback: $Rb`n" }
+    "$mk`n## What`n$What`n## Why`nx`n## Risk`n$Risk`n## What deploys`n$Deploys`n$sec## Glasses vs web`nWeb only.`n## Scope`nIn scope for the loop.`n" }
+$sdp = $ps.ServerData
+$s = Get-ViaPolicyScope -Body (SBody) -ServerData $sdp
+Check ($s.InScope -and $s.Tier -eq 'server' -and $s.DataLandsIn -match '^cardlens\.db') "server/data proposal with backup coverage, no migration, automatic rollback -> server tier ($($s.Reasons -join ' | '))"
+Check (-not (Get-ViaPolicyScope -Body (SBody)).InScope) 'the same proposal without the tier (old callers, slices) -> not covered'
+Check ((Get-ViaPolicyScope -Body (PBody) -ServerData $sdp).Tier -eq 'pages') 'a Pages-only proposal stays in the Pages tier with the server tier on'
+Check ((Get-ViaPolicyScope -Body (SBody -Data 'none' -Risk 'No stored data changes.' -What 'Adds a metrics event for the badge.') -ServerData $sdp).Tier -eq 'server') 'a metrics event (needs a server deploy) -> server tier'
+Check ((Get-ViaPolicyScope -Body (SBody -Data 'binder-images (new thumbnails)') -ServerData $sdp).InScope) 'binder-images is covered by the pull'
+$x = Get-ViaPolicyScope -Body (SBody -Data '/data/price-watch.json') -ServerData $sdp
+Check (-not $x.InScope -and ($x.Reasons -join ' ') -match 'do not cover') "data in a file the pull does not cover (price-watch.json) -> not covered ($($x.Reasons -join ' | '))"
+$x = Get-ViaPolicyScope -Body (SBody -Mig 'adds a column') -ServerData $sdp
+Check (-not $x.InScope -and ($x.Reasons -join ' ') -match 'Migration') 'a migration -> not covered'
+Check (-not (Get-ViaPolicyScope -Body (SBody -Rb 'by hand') -ServerData $sdp).InScope) 'rollback not automatic -> not covered'
+Check (-not (Get-ViaPolicyScope -Body (SBody -NoSection) -ServerData $sdp).InScope) 'no "Server and data" section -> not covered (fail closed)'
+Check (-not (Get-ViaPolicyScope -Body (SBody -Deploys 'Pages + server + Restart-Service recognition.') -ServerData $sdp).InScope) 'a recognition restart -> not covered (no automatic rollback)'
+foreach ($c in @(
+    @('Purges old value history rows after a year.', 'deleting stored data'),
+    @('Reads the API key from .env.', 'secrets'),
+    @('Adds a new origin to CORS.', 'CORS / CSP'),
+    @('Changes how sync resolves two devices.', 'sync / merge rules'),
+    @('Writes tombstones for removed cards.', 'device-side stored data'),
+    @('Adds a migration for old rows.', 'a schema migration'),
+    @('Switches to a paid API plan for prices.', 'money / paid services'),
+    @('Calls /api/target for the cart.', 'the Target bot'),
+    @('Edits server/sqlite.ts to add a table.', 'protected path'))) {
+    $x = Get-ViaPolicyScope -Body (SBody -What $c[0]) -ServerData $sdp
+    Check (-not $x.InScope -and ($x.Reasons -join ' ') -match [regex]::Escape($c[1])) "server tier: '$($c[0])' -> not covered: $($c[1]) (got $($x.Reasons -join ' | '))"
+}
+Check (-not (Get-ViaPolicyScope -Body (SBody) -ServerData $sdp -IsSpec $true).InScope) 'a spec never uses the server tier'
+# the decision: 24 h window from the notice
+$sNotice = PCmt (Format-ViaPolicyNotice -DueUtc ([datetime]'2026-11-24T12:00:00Z') -Marker $mk -Tier 'server' -VetoHours 24 -DataLandsIn 'cardlens.db') '2026-11-23T12:00:00Z' -Id 778
+Check ("$($sNotice.body)" -match 'Server/data change' -and "$($sNotice.body)" -match '24 h') 'the server notice says server/data and 24 h'
+$sRec = [pscustomobject]@{ issue = 248; noticedAt = '2026-11-23T12:00:00Z'; commentId = 778; tier = 'server' }
+$sIss = PIss -Body (SBody) -Title 'Home: price-change badge'
+$d = D -Issue $sIss -Policy $ps -Record $sRec -Comments @($sNotice) -Now ([datetime]'2026-11-24T06:00:00Z')
+Check ($d.Status -eq 'waiting' -and $d.Tier -eq 'server' -and $d.VetoHours -eq 24 -and $d.DueAt -eq ([datetime]'2026-11-24T12:00:00Z').ToUniversalTime().ToString('o')) "server tier inside 24 h -> waiting until notice + 24 h (got $(W $d) tier $($d.Tier) due $($d.DueAt))"
+$d = D -Issue $sIss -Policy $ps -Record $sRec -Comments @($sNotice) -Now ([datetime]'2026-11-24T12:30:00Z')
+Check ($d.Eligible -and $d.Tier -eq 'server') "server tier after 24 h -> due (got $(W $d))"
+$d = D -Issue $sIss -Policy $p -Record $sRec -Comments @($sNotice) -Now ([datetime]'2026-11-24T12:30:00Z')
+Check (-not $d.Eligible -and $d.Status -eq 'ineligible') "server tier switched off -> not due (got $(W $d))"
+$d = D -Issue $sIss -Policy $ps -Record $null -Comments @()
+Check ($d.Status -eq 'needs-notice' -and $d.Tier -eq 'server' -and $d.VetoHours -eq 24) 'an eligible server proposal -> needs-notice with the 24 h window'
+$d = D -Issue (PIss) -Policy $ps
+Check ($d.Eligible -and $d.Tier -eq 'pages' -and $d.VetoHours -eq 6) 'a Pages proposal keeps the Pages window with the server tier on'
+$hold = PCmt "/hold" '2026-11-23T20:00:00Z' -Id 901
+Check ((D -Issue $sIss -Policy $ps -Record $sRec -Comments @($sNotice, $hold) -Now ([datetime]'2026-11-24T12:30:00Z')).Status -eq 'held') 'a /hold in the 24 h window holds a server proposal'
+# state keeps the tier
+$st0 = Get-ViaPolicyState -Exists $false
+$u = Update-ViaPolicyState -State $st0 -Entries @([ordered]@{ issue = 248; title = 't'; spec = $false; status = 'needs-notice'; noticedAt = ''; dueAt = ''; commentId = 0; reasons = @(); tier = 'server'; vetoHours = 24; dataLandsIn = 'cardlens.db' }) `
+    -Posted @{ 248 = @{ noticedAt = '2026-11-23T12:00:00Z'; dueAt = '2026-11-24T12:00:00Z'; commentId = 778; tier = 'server' } } -Policy $ps
+$r0 = @($u.State.issues)[0]
+Check ($r0.tier -eq 'server' -and $r0.vetoHours -eq 24 -and $r0.dataLandsIn -eq 'cardlens.db' -and $u.State.policy.serverData.enabled -and $u.State.policy.serverData.vetoHours -eq 24) 'the state file records the tier, its window and where the data lands, and the policy''s server tier (hub: Approvals)'
+Check ((Format-ViaPolicyLine -Entries @([pscustomobject]@{ issue = 248; status = 'waiting'; dueAt = '2026-11-24T12:00:00Z'; tier = 'server' })) -match '\[server/data\]') 'the run summary marks a waiting server/data proposal'
 
 # ---- the progress comment names the policy approval ----------------------------------------------------------
 . "$PSScriptRoot\reporting.ps1"

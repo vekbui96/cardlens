@@ -68,7 +68,8 @@ are handled by the cardlens agents outside the loop and never need an issue. You
    (`docker-host`, `D:\vms`, `192.168.250.*`; the cardlens containers there are deployed only by the elevated
    task; update-snapshots.ps1 uses the VM's Docker engine for you).
 8. **Out of scope for building** (a proposal touching any of these is marked "Manual / needs Ve" and is
-   never built or deployed by you; `merge-pr.ps1` refuses such PRs anyway): the recognition service and
+   never built or deployed by you; `merge-pr.ps1` refuses such PRs anyway; each one is either an always-Ve
+   class or has no backup coverage / automatic rollback, see "When to mark Manual / needs Ve" in section 5): the recognition service and
    card index (`public/card-index/*`, `scripts/build-card-index.mjs`, index rebuilds); the scanner gate
    constants (`src/scan/phash.ts`, mirrored in recognition's `judge.py`); `/api/target/*` (a real Target
    cart) and `server/targetBot.ts`; sync merge/validation rules (`src/storage/printings.ts`,
@@ -348,6 +349,9 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
    issue and say `approval: via-spec #<spec>` in your summary. If the header says `APPROVAL: via-policy`, the issue is
    approved through Ve's standing policy (`innovation/AUTONOMY.json`, after its veto window; `check-approval.ps1 -Issue <n>`
    reports `approval: via-policy`): build it like any approved issue and say `approval: via-policy` in your summary.
+   `APPROVAL: via-policy (server/data tier)` (policyTier server) also covers the server deploy and the server-side data
+   the issue's "Server and data" section declares, and nothing more: a migration, another data file, a protected path or
+   any Manual class found while building means refuse it (step 3, class `scope`).
    The policy covers only Pages-only changes outside the server, stored data and protected areas: if the change turns
    out to need any of those, refuse it as in step 3 (class `scope`, outcome `skipped`) instead of building it.
    If the header says `retry: yes`, this is the ONE
@@ -796,6 +800,16 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
    metrics, anything that writes to production data outside the app's own sync, hold gestures (they never
    fire on the glasses), changes to `innovation/`, `.claude/` or `.github/`. Ideas that need anything in
    rule 8 may be proposed only marked **Manual / needs Ve**.
+   **When to mark Manual / needs Ve (Ve, 2026-12-14, hands-free H2).** Only for: money or paid services; new
+   secrets or tokens; anything public under Ve's name or legal (licences, terms, privacy policy, public profiles);
+   deleting stored data; changes to the loop's rules (`innovation/`, CI, `.claude/`); and work without backup coverage
+   or an automatic rollback: a schema migration (none has a tested down path), data in a file other than
+   `cardlens.db` / `binder-images` (the hourly VM pull and nightly backup cover only those; e.g. `/data/price-watch.json`
+   is not covered yet), device-side storage and sync / merge rules (devices are not backed up), the recognition
+   service / card index / scanner gate, CORS / CSP, the Target bot, and the other rule-8 paths `merge-pr.ps1`
+   refuses. A server deploy or a server-side data change on its own is NOT Manual any more: write it as a
+   "Pages + server" proposal with a `## Server and data` section (step 6) and Ve's policy approves it after a
+   24 h veto window.
    **A spec instead of a proposal** when the idea is a real feature too big for one session (PRODUCT.md's
    bets are the typical case: collection value over time with price alerts, faster shop mode, scanner gap
    measurement) and would otherwise only ever appear as Manual / needs Ve: open ONE spec (step 7) if
@@ -865,23 +879,38 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
    ## Size
    S or M, and why it fits one session.
    ## Risk
-   Including data risk: does any stored shape, whitelist, merge rule or cache key change? (if yes: Manual / needs Ve)
+   Including data risk: does any stored shape, whitelist, merge rule or cache key change? Server-side data in
+   cardlens.db / binder-images: say so (stored data shape) and fill "Server and data". Device-side storage, merge
+   rules, cache keys, a migration, or deleting data: Manual / needs Ve.
    ## How it would be tested
    The failing-first test; unit / e2e / visual; what the deploy check will look for.
    ## What deploys
-   "Pages only" OR "Pages + server (files: ...)". Server deploys snapshot D:\services\data first.
+   "Pages only" OR "Pages + server (files: ...)". The server deploy copies the database first and rolls back itself.
+   ## Server and data
+   (only for "Pages + server"; exactly these lines, the runner parses them)
+   - Data lands in: none | cardlens.db (<which rows / fields>) | binder-images
+   - Backup: hourly VM pull + nightly cardlens-backup
+   - Migration: none
+   - Rollback: automatic
    ## Glasses vs web
    Which shell(s) it changes, and what cannot be verified without the device.
    ## Scope
    "In scope for the loop." OR "**Manual / needs Ve**: <why: which rule-8 item>. The loop will not build this."
    ```
 
-   **Ve's standing policy auto-approves some proposals** (`innovation/AUTONOMY.json`, read-only to you): a proposal or spec
-   whose "What deploys" is Pages only (a spec: every slice), whose Scope is "In scope for the loop" and that names no stored
-   data shape, sync / merge rule, scanner gate, secret, CORS, `innovation/` or protected path is built after a veto window
-   unless Ve comments `/hold`. So write "What deploys" and Risk exactly: never "Pages only" for a change that needs the server,
-   and name any data, sync or gate change plainly (that makes it Manual / needs Ve, as rule 8 says). The runner posts the
-   notice; you never comment about the policy and never write `AUTONOMY.json`.
+   **Ve's standing policy auto-approves most proposals** (`innovation/AUTONOMY.json`, read-only to you), in two tiers:
+   - _Pages tier_ (short veto window): a proposal or spec whose "What deploys" is Pages only (a spec: every slice), whose
+     Scope is "In scope for the loop" and that names no stored data shape, migration, device-side storage, sync / merge
+     rule, scanner gate, secret, CORS, money, public identity / legal, `innovation/` or protected path.
+   - _Server/data tier_ (24 h veto window, proposals only, never specs or slices): "What deploys" is "Pages + server", the
+     `## Server and data` section says `Data lands in:` none, cardlens.db or binder-images, `Migration: none` and
+     `Rollback: automatic`, Scope is "In scope for the loop", and it names none of the Manual classes above (server-side
+     stored data shapes and metrics events are fine here).
+   Either is built after its window unless Ve comments `/hold`. So write "What deploys", Risk and "Server and data"
+   exactly: never "Pages only" for a change that needs the server, never "Migration: none" for a change that alters the
+   schema, never a covered location for data that lands elsewhere; name any data, sync or gate change plainly. A
+   misdeclared proposal is refused at build time (section 3 step 3) and wastes a slot. The runner posts the notice; you
+   never comment about the policy and never write `AUTONOMY.json`.
 
 7. **A spec** is opened with
    `gh issue create -R vekbui96/cardlens --title "Spec: <feature>" --label loop:proposal --label loop:spec --body-file <file>`.

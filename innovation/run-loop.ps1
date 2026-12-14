@@ -395,6 +395,12 @@ $script:ViaPolicyLogPath = Join-Path $script:LoopHome "state\$($script:ViaPolicy
 $script:ViaPolicyOutcomes = @{}   # issue -> build outcome of this run (via-policy builds only)
 $script:ViaPolicyLastEntries = $null
 $script:ViaPolicyLastApprovals = @{}
+# The via-policy tier of an issue in the queue's viaPolicy entries ('' when none): pages | server.
+function Get-QueuePolicyTier {
+    param($Q, [int]$Issue)
+    try { foreach ($v in @($Q.viaPolicy | Where-Object { $_ -and [int]$_.issue -eq $Issue })) { return "$($v.tier)" } } catch { }
+    return ''
+}
 function Publish-ViaPolicyNotices {
     param($Q)
     if ($null -eq $Q -or -not ($Q.PSObject.Properties.Name -contains 'viaPolicy') -or -not ($Q.PSObject.Properties.Name -contains 'policy')) { return }
@@ -403,10 +409,13 @@ function Publish-ViaPolicyNotices {
         $veto = [double]$Q.policy.vetoHours
         foreach ($v in @($Q.viaPolicy | Where-Object { $_ -and "$($_.status)" -eq 'needs-notice' })) {
             $n = [int]$v.issue
-            $due = [datetime]::UtcNow.AddHours($veto)
+            # the tier's veto window (Pages: vetoHours; server/data: serverData.vetoHours, 24 h or more)
+            $vt = "$($v.tier)"; $vh = $veto; if ($v.vetoHours -and [double]$v.vetoHours -gt 0) { $vh = [double]$v.vetoHours }
+            if ($vt -eq 'server' -and $vh -lt 24) { Write-Log "#${n}: server/data tier with a veto window under 24 h ($vh): notice not posted (fail closed)" 'WARN'; continue }
+            $due = [datetime]::UtcNow.AddHours($vh)
             if ($DryRun) { Write-Log "#${n}: via-policy eligible; would post the notice (auto-approves $(Format-ViaPolicyTime $due) unless Ve comments /hold) (dry run: not posted)"; continue }
             try {
-                $body = Format-ViaPolicyNotice -DueUtc $due -Who 'Ve' -Marker $script:Marker
+                $body = Format-ViaPolicyNotice -DueUtc $due -Who 'Ve' -Marker $script:Marker -Tier $(if ($vt) { $vt } else { 'pages' }) -VetoHours $vh -DataLandsIn "$($v.dataLandsIn)"
                 $tmp = Join-Path $script:LoopHome "state\viapolicy-$n.json"
                 [IO.File]::WriteAllText($tmp, (@{ body = $body } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
                 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -415,9 +424,9 @@ function Publish-ViaPolicyNotices {
                 if ($code -ne 0) { Write-Log "#${n}: could not post the via-policy notice: $((@($out) | Select-Object -Last 1))" 'WARN'; continue }
                 $c = (@($out) -join "`n") | ConvertFrom-Json
                 $at = ConvertTo-ViaPolicyUtc $c.created_at; if ($null -eq $at) { $at = [datetime]::UtcNow }
-                $posted[$n] = @{ noticedAt = $at.ToString('o'); dueAt = $at.AddHours($veto).ToString('o'); commentId = [long]$c.id }
+                $posted[$n] = @{ noticedAt = $at.ToString('o'); dueAt = $at.AddHours($vh).ToString('o'); commentId = [long]$c.id; tier = $(if ($vt) { $vt } else { 'pages' }) }
                 $v.status = 'waiting'; $v.noticedAt = $posted[$n].noticedAt; $v.dueAt = $posted[$n].dueAt; $v.commentId = [long]$c.id
-                Write-Log "#${n}: via-policy notice posted (comment $($c.id)); auto-approves $(Format-ViaPolicyTime $posted[$n].dueAt) unless Ve comments /hold"
+                Write-Log "#${n}: via-policy notice posted (comment $($c.id), tier $(if ($vt) { $vt } else { 'pages' }), $vh h); auto-approves $(Format-ViaPolicyTime $posted[$n].dueAt) unless Ve comments /hold"
             } catch { Write-Log "#${n}: via-policy notice failed: $_" 'WARN' }
         }
     }
@@ -785,6 +794,7 @@ function New-SessionPrompt {
             $lines += "- ISSUE: $Issue   (retry: $retry)"
             $ap = Get-QueueApproval $Q $Issue
             if ($ap -like 'via-request*') { $lines += "- APPROVAL: $ap   (an issue the intake session opened for Ve's own request in ""Build it"" mode: it has no ``approved`` label of its own and needs none; check-approval.ps1 -Issue $Issue shows approval via-request. Say ``approval: $ap`` in your summary. Ve asked for this: build exactly what the issue says.)" }
+            elseif ($ap -eq 'via-policy' -and (Get-QueuePolicyTier $Q $Issue) -eq 'server') { $lines += "- APPROVAL: via-policy (server/data tier)   (approved via Ve's standing policy, innovation/AUTONOMY.json serverData, after its 24 h veto window: it has no ``approved`` label of its own and needs none; check-approval.ps1 -Issue $Issue shows approval via-policy, policyTier server. The tier covers the server deploy and server-side data the issue's ""## Server and data"" section declares (data only in cardlens.db or binder-images, no schema migration, automatic rollback). If the change turns out to need anything else (a migration, a new data file, a protected path, secrets, CORS, deleting stored data, device-side storage or sync rules), refuse it as in LOOP.md section 3 step 3 (class ``scope``, outcome ``skipped``) instead of building it. Say ``approval: via-policy (server/data)`` in your summary.)" }
             elseif ($ap -eq 'via-policy') { $lines += "- APPROVAL: via-policy   (approved via Ve's standing policy, innovation/AUTONOMY.json, after its veto window: it has no ``approved`` label of its own and needs none; check-approval.ps1 -Issue $Issue shows approval via-policy. The policy covers Pages-only changes outside the server, stored data and protected areas: if the change turns out to need any of those, refuse it as in LOOP.md section 3 step 3 (class ``scope``, outcome ``skipped``) instead of building it; merge-pr.ps1 refuses a via-policy merge that needs a server deploy. Say ``approval: via-policy`` in your summary.)" }
         elseif ($ap -ne 'label') { $lines += "- APPROVAL: $ap   (a slice auto-approved by Ve's approval of its spec: it has no ``approved`` label of its own and needs none; check-approval.ps1 -Issue $Issue shows approval via-spec. Say ``approval: $ap`` in your summary.)" }
             else { $lines += '- APPROVAL: label (Ve added `approved`)' }
