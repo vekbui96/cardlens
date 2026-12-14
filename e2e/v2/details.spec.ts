@@ -54,6 +54,43 @@ async function servePrintings(page: Page, options: { failFirst?: number } = {}):
 
 const CARD = "/card/sv3-223";
 
+/** Twelve days in December 2026 with a three-day hole, for the price-history shots. */
+const PRICE_DAYS = [1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14].map((d, i) => ({
+  day: `2026-12-${String(d).padStart(2, "0")}`,
+  prices: { normal: 1.2 + (i % 5) * 0.15 + i * 0.03 },
+  at: 1_765_000_000_000 + i,
+}));
+
+/**
+ * The device is "connected" with a token the scratch server would refuse; sync
+ * and metrics are aborted before they leave the page, and the price-watch route
+ * (GET and POST) answers from here.
+ */
+async function connectWithPriceHistory(page: Page, days: unknown[] = PRICE_DAYS): Promise<void> {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "cardlens:v1:sync-settings",
+      JSON.stringify({ token: "price-history-visual", lastPushedAt: 0, lastPulledAt: 0, lastSyncAt: 0 }),
+    );
+  });
+  for (const pattern of ["**/api/collection**", "**/api/binders**", "**/api/metrics**"]) {
+    await page.route(pattern, (route) => route.abort());
+  }
+  await page.route("**/api/value-history/watch", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "cache-control": "no-store" },
+      body: JSON.stringify({
+        version: 1,
+        currency: "USD",
+        watched: ["sv3-223"],
+        cards: { "sv3-223": days },
+      }),
+    }),
+  );
+}
+
 test.describe("everything about this printing", () => {
   test("names the card, its set, its number and the printed denominator", async ({ page }) => {
     await servePrintings(page);
@@ -231,6 +268,26 @@ test.describe("details @visual", () => {
     await stabiliseForSnapshot(page);
     await expect(page.getByRole("navigation", { name: "Step through this list" })).toHaveCount(0);
     await expect(page).toHaveScreenshot("card-details-from-home.png");
+  });
+
+  test("a watched card with price history looks like itself", async ({ page }) => {
+    await servePrintings(page);
+    await connectWithPriceHistory(page);
+    await openV2(page, CARD);
+    await page.getByRole("button", { name: "+ Watch" }).click();
+    await expect(page.getByRole("img", { name: /Normal price over 14 days/ })).toBeVisible();
+    await stabiliseForSnapshot(page);
+    await expect(page.getByRole("main")).toHaveScreenshot("card-details-price-history.png");
+  });
+
+  test("a watched card with one day says not enough days yet", async ({ page }) => {
+    await servePrintings(page);
+    await connectWithPriceHistory(page, [{ day: "2026-12-10", prices: { normal: 1.5 }, at: 1 }]);
+    await openV2(page, CARD);
+    await page.getByRole("button", { name: "+ Watch" }).click();
+    await expect(page.getByText(/Not enough days yet/)).toBeVisible();
+    await stabiliseForSnapshot(page);
+    await expect(page.getByRole("main")).toHaveScreenshot("card-details-price-history-short.png");
   });
 
   test("the printing-list failure looks like itself", async ({ page }) => {

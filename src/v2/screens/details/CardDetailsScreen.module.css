@@ -296,6 +296,61 @@
   border: var(--v2-border-w) solid var(--v2-accent-strong);
 }
 
+/* --- Price history (#435) ------------------------------------------------- */
+
+/* One box for every state, so nothing below it moves when the days arrive. */
+.historyPlot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 10 / 3;
+}
+
+.historySvg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.historyLine {
+  stroke: var(--v2-accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.historySkeleton {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--v2-radius-sm);
+  background: var(--v2-surface-raised);
+}
+
+.historyMessage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: var(--v2-space-0);
+  padding: var(--v2-space-3);
+  text-align: center;
+  color: var(--v2-fg-muted);
+  font-size: var(--v2-fs-small);
+}
+
+.historyNote {
+  margin: var(--v2-space-0);
+  color: var(--v2-fg-muted);
+  font-size: var(--v2-fs-small);
+}
+
+.historyReadout {
+  margin: var(--v2-space-0);
+  color: var(--v2-fg-muted);
+  font-size: var(--v2-fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
 /* --- Prose, notes, failure ------------------------------------------------ */
 
 .prose {

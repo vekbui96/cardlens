@@ -29,7 +29,14 @@ const FULL = "List full";
  * All three labels occupy one cell and only one is visible, so the button keeps
  * its width and nothing beside it moves when tapped.
  */
-export function WatchCardToggle({ cardId }: { cardId: string }) {
+export function WatchCardToggle({
+  cardId,
+  onChange,
+}: {
+  cardId: string;
+  /** Called with the stored state after a change, so the screen can show the card's price history. */
+  onChange?: (watching: boolean) => void;
+}) {
   const repo = useRepositories();
   const [state, setState] = useState(() => readPriceWatch());
   const [lastCardId, setLastCardId] = useState(cardId);
@@ -52,6 +59,7 @@ export function WatchCardToggle({ cardId }: { cardId: string }) {
     // A write that fails leaves the button saying what is actually stored.
     if (!writePriceWatch(next)) return;
     setState(next);
+    onChange?.(isWatching(next, cardId));
     void pushWatchedCards(repo.getSyncSettings().token, next.cards);
   };
 
