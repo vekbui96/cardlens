@@ -1,0 +1,91 @@
+[
+  {
+    "id": "miscp",
+    "name": "Miscellaneous Promos",
+    "cardCount": {
+      "total": 1,
+      "official": 1
+    }
+  },
+  {
+    "id": "base1",
+    "name": "Base Set",
+    "logo": "https://assets.tcgdex.net/en/base/base1/logo",
+    "cardCount": {
+      "total": 102,
+      "official": 102
+    }
+  },
+  {
+    "id": "base2",
+    "name": "Jungle",
+    "logo": "https://assets.tcgdex.net/en/base/base2/logo",
+    "symbol": "https://assets.tcgdex.net/univ/base/base2/symbol",
+    "cardCount": {
+      "total": 64,
+      "official": 64
+    }
+  },
+  {
+    "id": "basep",
+    "name": "Wizards Black Star Promos",
+    "logo": "https://assets.tcgdex.net/en/base/basep/logo",
+    "symbol": "https://assets.tcgdex.net/univ/base/basep/symbol",
+    "cardCount": {
+      "total": 53,
+      "official": 53
+    }
+  },
+  {
+    "id": "wp",
+    "name": "W Promotional",
+    "cardCount": {
+      "total": 7,
+      "official": 7
+    }
+  },
+  {
+    "id": "me04",
+    "name": "Chaos Rising",
+    "logo": "https://assets.tcgdex.net/en/me/me04/logo",
+    "symbol": "https://assets.tcgdex.net/univ/me/me04/symbol",
+    "cardCount": {
+      "total": 122,
+      "official": 86
+    }
+  },
+  {
+    "id": "me05",
+    "name": "Pitch Black",
+    "logo": "https://assets.tcgdex.net/en/me/me05/logo",
+    "symbol": "https://assets.tcgdex.net/univ/me/me05/symbol",
+    "cardCount": {
+      "total": 120,
+      "official": 84
+    }
+  },
+  {
+    "id": "30th",
+    "name": "30th Celebration",
+    "cardCount": {
+      "total": 161,
+      "official": 128
+    }
+  },
+  {
+    "id": "30th-c",
+    "name": "30th Classic Collection",
+    "cardCount": {
+      "total": 30,
+      "official": 30
+    }
+  },
+  {
+    "id": "me06",
+    "name": "Delta Reign",
+    "cardCount": {
+      "total": 141,
+      "official": 103
+    }
+  }
+]
