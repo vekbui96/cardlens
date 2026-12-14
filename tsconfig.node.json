@@ -39,6 +39,7 @@
     "src/models/games.ts",
     "src/models/sealed.ts",
     "src/models/metricsEvents.ts",
+    "src/models/priceWatch.ts",
     "src/models/value.ts",
     "src/models/marketPrice.ts",
     "src/models/catalogPrice.ts",

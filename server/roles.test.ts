@@ -11,6 +11,7 @@ import { CollectionStore } from "./collectionStore.ts";
 import { type AppOptions, createApp } from "./index.ts";
 import { MaultClient } from "./mault.ts";
 import { MetricsStore } from "./metricsStore.ts";
+import { PriceWatchStore } from "./priceWatch.ts";
 import { PrintingsStore } from "./printingsStore.ts";
 import { checkRoleBackend, edgeTarget, roleMounts, serverRole, type ServerRole } from "./roles.ts";
 import { SealedStore } from "./sealedStore.ts";
@@ -106,6 +107,8 @@ const ROUTES: [method: string, path: string, group: Group][] = [
   ["post", "/api/session/:code/submit", "public"],
   ["get", "/api/collection", "owner"],
   ["get", "/api/value-history", "owner"],
+  ["get", "/api/value-history/watch", "owner"],
+  ["post", "/api/value-history/watch", "owner"],
   ["post", "/api/collection/merge", "owner"],
   ["post", "/api/metrics", "owner"],
   ["get", "/api/metrics/summary", "read"],
@@ -177,7 +180,13 @@ function build(role: ServerRole, extra: AppOptions = {}, make: typeof createApp 
       collectionGuid: "",
     }),
     new ValueHistoryStore(join(dir, "value-history.json")),
-    { role, collectionToken: TOKEN, targetToken: TARGET, ...extra },
+    {
+      role,
+      collectionToken: TOKEN,
+      targetToken: TARGET,
+      priceWatch: new PriceWatchStore(join(dir, "price-watch.json")),
+      ...extra,
+    },
   );
 }
 
@@ -231,6 +240,8 @@ describe("route mounting per role", () => {
     expect(edgeTarget("/api/bindersx")).toBe("public");
     expect(edgeTarget("/api/catalog/cards/sv1-1")).toBe("public");
     expect(edgeTarget("/api/cards/identify")).toBe("owner");
+    // Price watch rides the value-history prefix: no roles.ts or Funnel change (#433).
+    expect(edgeTarget("/api/value-history/watch")).toBe("owner");
   });
 });
 
@@ -239,6 +250,8 @@ const OWNER_REQUESTS: [method: string, path: string, body?: unknown][] = [
   ["GET", "/api/collection"],
   ["POST", "/api/collection/merge", { rows: [] }],
   ["GET", "/api/value-history"],
+  ["GET", "/api/value-history/watch"],
+  ["POST", "/api/value-history/watch", { watched: ["sv1-1"] }],
   ["POST", "/api/metrics", { days: {} }],
   ["GET", "/api/binders"],
   ["POST", "/api/binders/merge", { binders: [] }],
@@ -333,6 +346,41 @@ describe("the owner role", () => {
     expect((await fetch(`${base}/api/printings/sv1?name=x`)).status).toBe(404);
     expect((await fetch(`${base}/api/catalog/prices?sets=sv1`)).status).toBe(404);
     expect((await fetch(`${base}/api/catalog/cards/sv1-1`)).status).toBe(404);
+  });
+});
+
+describe("price watch routes (#433)", () => {
+  it.each(["owner", "all"] as const)("%s: reads and writes with the token, 401 without", async (role) => {
+    const base = await start(role);
+    expect((await fetch(`${base}/api/value-history/watch`)).status).toBe(401);
+    expect((await send(base, "GET", "/api/value-history/watch", undefined, "wrong")).status).toBe(401);
+    expect(
+      (await send(base, "POST", "/api/value-history/watch", { watched: ["sv1-1"] }, "wrong")).status,
+    ).toBe(401);
+
+    const empty = await send(base, "GET", "/api/value-history/watch");
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toEqual({ version: 1, currency: "USD", watched: [], cards: {} });
+
+    const put = await send(base, "POST", "/api/value-history/watch", {
+      watched: ["sv1-1", "sv1-2", "sv1-1"],
+    });
+    expect(put.status).toBe(200);
+    expect(await put.json()).toMatchObject({ watched: ["sv1-1", "sv1-2"] });
+    const read = await send(base, "GET", "/api/value-history/watch");
+    expect(await read.json()).toMatchObject({ watched: ["sv1-1", "sv1-2"] });
+  });
+
+  it("refuses a bad list or one over the cap", async () => {
+    const base = await start("owner");
+    for (const body of [
+      {},
+      { watched: "sv1-1" },
+      { watched: ["not a card"] },
+      { watched: Array.from({ length: 51 }, (_, i) => `sv1-${i}`) },
+    ]) {
+      expect((await send(base, "POST", "/api/value-history/watch", body)).status).toBe(400);
+    }
   });
 });
 

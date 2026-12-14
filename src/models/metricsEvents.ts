@@ -94,6 +94,12 @@ export const METRIC_EVENTS = [
   "ui.v1",
   "ui.v2",
   ...METRIC_SCREENS.map((s) => `screen.${s}` as const),
+  /**
+   * The price watch list screen (#405). Listed ahead of the screen itself (slice 2) so the
+   * server deploy that ships slice 1 already keeps it; slice 2 moves it into METRIC_SCREENS
+   * when the router gains the screen.
+   */
+  "screen.watchlist",
   "binder.created",
   "binder.edited",
   "binder.deleted",
