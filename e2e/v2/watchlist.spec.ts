@@ -30,7 +30,9 @@ async function seed(page: Page, watch: { cards: string[]; threshold: number } | 
   await page.addInitScript(
     ([collectionKey, rows, watchKey, state]) => {
       localStorage.setItem(collectionKey as string, JSON.stringify(rows));
-      if (state) localStorage.setItem(watchKey as string, JSON.stringify(state));
+      // Only when absent: a reload re-runs this script and must not undo a saved change.
+      if (state && localStorage.getItem(watchKey as string) === null)
+        localStorage.setItem(watchKey as string, JSON.stringify(state));
     },
     [COLLECTION_KEY, owned, WATCH_KEY, watch ? { v: 1, ...watch } : null] as const,
   );
