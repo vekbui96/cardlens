@@ -59,7 +59,7 @@
     "@types/node": "^22.9.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
-    "@vekbui96/design-system": "github:vekbui96/design-system#v1.1.0",
+    "@vekbui96/design-system": "github:vekbui96/design-system#v1.2.0",
     "@vitejs/plugin-react": "^4.7.0",
     "@vitest/coverage-v8": "^4.1.12",
     "concurrently": "^9.1.0",
