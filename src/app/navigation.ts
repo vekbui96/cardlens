@@ -48,6 +48,8 @@ export type Screen =
    * and priced. v1's router has no case for it and falls through to Home.
    */
   | { name: "wantlist" }
+  /** v2 only: the cards you watch, each with its price and 7 and 30 day change. v1 falls through to Home. */
+  | { name: "watchlist" }
   /** v2 only: which cards carry the value of the collection. v1 falls through to Home. */
   | { name: "insights" }
   /** v2 only: paste a list of cards and preview what it would add. v1 falls through to Home. */
