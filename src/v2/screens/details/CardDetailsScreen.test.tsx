@@ -433,3 +433,69 @@ describe("next and previous card", () => {
     expect(screen.queryByRole("button", { name: "Next card" })).not.toBeInTheDocument();
   });
 });
+
+describe("a price this device kept from weeks ago", () => {
+  /** The server's copy says $1.68; the first answer is the browser's old $1.50. */
+  function stubOldThenCurrent(refresh: "current" | "fails") {
+    const modes: (RequestCache | undefined)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const json = (body: unknown) =>
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        if (url.includes("/api/value-history/watch"))
+          return json({
+            version: 1,
+            currency: "USD",
+            watched: [CARD_ID],
+            cards: {
+              [CARD_ID]: [
+                { day: "2026-12-01", prices: { normal: 1.6 }, at: 1 },
+                { day: "2026-12-02", prices: { normal: 1.68 }, at: 2 },
+              ],
+            },
+          });
+        if (!url.includes("/api/printings/")) throw new TypeError("offline");
+        modes.push(init?.cache);
+        if (init?.cache !== "no-cache") return json(PRINTINGS);
+        if (refresh === "fails") throw new TypeError("network");
+        return json({ ...PRINTINGS, byNumber: { "223": [{ type: "normal", price: 1.68 }] } });
+      }),
+    );
+    return modes;
+  }
+
+  async function openWatched() {
+    localStorage.clear();
+    const repos = new Repositories();
+    repos.setSyncSettings({ token: "test" });
+    render(<CardDetailsScreen cardId={CARD_ID} />, { wrapper: harness(repos) });
+    await userEvent.click(await screen.findByRole("button", { name: "+ Watch" }));
+    await screen.findByText(/Last recorded/);
+  }
+
+  afterEach(() => localStorage.clear());
+
+  it("is replaced by the server's when the recorded price disagrees", async () => {
+    const modes = stubOldThenCurrent("current");
+    await openWatched();
+    await waitFor(() => expect(screen.getByTestId("price-line")).toHaveTextContent("$1.68"));
+    expect(screen.getByText(/Last recorded/)).toHaveTextContent("$1.68 on Dec 2 · Normal");
+    // Asked once, past the browser's cache.
+    expect(modes.filter((m) => m === "no-cache")).toHaveLength(1);
+  });
+
+  it("stays on screen when the server cannot be asked", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const modes = stubOldThenCurrent("fails");
+    await openWatched();
+    await waitFor(() => expect(modes).toContain("no-cache"));
+    expect(screen.getByTestId("price-line")).toHaveTextContent("$1.50");
+    expect(screen.getByText(/can differ from the market price above/)).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+});

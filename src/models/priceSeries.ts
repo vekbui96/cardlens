@@ -6,8 +6,9 @@ import type { PriceDay } from "./priceWatch.ts";
  * The server writes one entry per day, and only for days where something was
  * priced. A day with no entry is a gap in the line, never a zero and never a
  * guess. Prices are per printing (finish): the line follows one printing, the
- * one with the most recorded days, so a printing priced on a few days only does
- * not take over.
+ * one whose price the screen shows as the market price. Only when that printing
+ * has no line yet does it follow the one with the most recorded days instead,
+ * and the panel says so.
  */
 
 export interface PricePoint {
@@ -54,12 +55,47 @@ export function pickFinish(days: PriceDay[]): string | null {
   return best;
 }
 
+function daysPriced(days: PriceDay[], finish: string): number {
+  return days.filter((d) => typeof d.prices[finish] === "number").length;
+}
+
+/**
+ * The printing the panel follows: `preferred` (the one behind the market price
+ * on the same screen) whenever it has a line, else any printing that has one,
+ * else whatever has been recorded.
+ */
+export function chooseFinish(days: PriceDay[], preferred?: string): string | null {
+  const most = pickFinish(days);
+  if (preferred === undefined || most === null) return most;
+  const own = daysPriced(days, preferred);
+  if (own >= MIN_DAYS) return preferred;
+  return own > 0 && daysPriced(days, most) < MIN_DAYS ? preferred : most;
+}
+
+export interface RecordedPrice {
+  finish: string;
+  day: string;
+  price: number;
+  /** How many days this printing has a recorded price for. */
+  count: number;
+}
+
+/** The newest recorded price of one printing, or null when it has none. */
+export function lastRecorded(days: PriceDay[], finish: string | null): RecordedPrice | null {
+  if (finish === null) return null;
+  let last: PriceDay | null = null;
+  for (const d of days) {
+    if (typeof d.prices[finish] === "number" && (last === null || d.day > last.day)) last = d;
+  }
+  return last && { finish, day: last.day, price: last.prices[finish], count: daysPriced(days, finish) };
+}
+
 /**
  * Null when there is nothing to draw (no days, or fewer than `MIN_DAYS` priced
- * days for the printing): the panel says "Not enough days yet" for that.
+ * days for the printing): the panel says when the line will appear.
  */
-export function buildPriceSeries(days: PriceDay[]): PriceSeries | null {
-  const finish = pickFinish(days);
+export function buildPriceSeries(days: PriceDay[], preferred?: string): PriceSeries | null {
+  const finish = chooseFinish(days, preferred);
   if (finish === null) return null;
   const priced = days
     .filter((d) => typeof d.prices[finish] === "number")

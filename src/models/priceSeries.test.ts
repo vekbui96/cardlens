@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPriceSeries, pickFinish } from "./priceSeries.ts";
+import { buildPriceSeries, chooseFinish, lastRecorded, pickFinish } from "./priceSeries.ts";
 import type { PriceDay } from "./priceWatch.ts";
 
 const day = (d: string, prices: Record<string, number>): PriceDay => ({ day: d, prices, at: 1 });
@@ -51,6 +51,49 @@ describe("buildPriceSeries", () => {
   it("works across a month end", () => {
     const s = buildPriceSeries([day("2026-11-30", { normal: 1 }), day("2026-12-01", { normal: 2 })]);
     expect(s?.segments).toHaveLength(1);
+  });
+});
+
+describe("chooseFinish", () => {
+  const holoLonger = [
+    day("2026-12-01", { holo: 5 }),
+    day("2026-12-02", { holo: 5, normal: 1 }),
+    day("2026-12-03", { holo: 5, normal: 1.1 }),
+  ];
+
+  it("follows the printing priced on the screen, not the one with more days", () => {
+    expect(chooseFinish(holoLonger, "normal")).toBe("normal");
+    expect(buildPriceSeries(holoLonger, "normal")?.latest.price).toBe(1.1);
+  });
+
+  it("uses a printing that has a line when the priced one has none yet", () => {
+    expect(chooseFinish(holoLonger.slice(0, 2), "normal")).toBe("holo");
+    expect(chooseFinish(holoLonger, "reverse")).toBe("holo");
+  });
+
+  it("keeps the priced printing while nothing has a line", () => {
+    expect(chooseFinish([day("2026-12-01", { holo: 5, normal: 1 })], "holo")).toBe("holo");
+  });
+});
+
+describe("lastRecorded", () => {
+  it("is the newest day that prices the printing, whatever the order", () => {
+    const days = [
+      day("2026-12-02", { normal: 2 }),
+      day("2026-12-01", { normal: 1 }),
+      day("2026-12-03", { holo: 9 }),
+    ];
+    expect(lastRecorded(days, "normal")).toEqual({
+      finish: "normal",
+      day: "2026-12-02",
+      price: 2,
+      count: 2,
+    });
+  });
+
+  it("is null for a printing with no recorded price", () => {
+    expect(lastRecorded([day("2026-12-01", { normal: 1 })], "holo")).toBeNull();
+    expect(lastRecorded([], null)).toBeNull();
   });
 });
 
