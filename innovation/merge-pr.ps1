@@ -34,6 +34,8 @@
      -NoVisibleString must pass the no-visible-string rule on the PR's diff. Otherwise MERGE-PR REFUSED
      DEPLOY-CHECK: ... (nothing merged). The check is recorded with the merge; deploy.ps1 uses it.
      (Until 2026-11-25 deploy.ps1 found this out after the merge and reverted main: #145, #320, #327.)
+     A green head is still refused (MERGE-PR REFUSED SAME-TREE: ...) when the same files already failed CI on
+     something that is not known-flaky: a new commit with no change is not a fix (same-tree.ps1)
   4b. if the PR needs a server deploy: the elevated task's selftest
   5. gh pr merge --merge --match-head-commit <sha> --delete-branch; prints the merge commit sha
 
@@ -55,6 +57,7 @@ param(
 . "$PSScriptRoot\lib.ps1"
 . "$PSScriptRoot\live-check.ps1"      # Test-FrontFile, Get-NoVisibleStringDecision, Get-DeployCheckDecision (same rules as deploy.ps1)
 . "$PSScriptRoot\gate-rules.ps1"
+. "$PSScriptRoot\same-tree.ps1"       # Test-SameTree
 . "$PSScriptRoot\product-qa.ps1"      # Get-QaScope: is the PR user-facing (preview QA gate)
 . "$PSScriptRoot\preview-rules.ps1"   # Get-PreviewMergeGate
 . "$PSScriptRoot\pr-review.ps1"       # Get-PrReviewMergeGate
@@ -202,6 +205,11 @@ try {
         if ((Get-Date).AddSeconds(30) -ge $callEnd) { Write-Output "MERGE-PR CI-PENDING $($verdict.Summary) (waited $([int]$waited) of $TimeoutMinutes min; call merge-pr.ps1 again)"; exit 5 }
         Start-Sleep -Seconds 30
     }
+
+    # ---- 4a. not a green run bought with an empty commit: the same tree must not have failed CI before (same-tree.ps1)
+    $st = Test-SameTree -Repo $Repo -HeadSha $headSha -Branch "$($p.head.ref)"
+    Write-Log "same tree check: ok=$($st.Ok) ($($st.Why))"
+    if (-not $st.Ok) { Refuse $st.Why }
 
     # ---- 4b. the elevated task, only now that CI is green (merge == Pages deploy, so decided before merging)
     if ($plan.ServerNeeded) {

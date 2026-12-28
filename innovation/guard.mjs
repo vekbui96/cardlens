@@ -752,6 +752,15 @@ if (tool === "Bash" || tool === "PowerShell") {
     if (/\bremote\s+(add|set-url|remove|rm|rename|set-head)/i.test(c)) block("no remote changes");
     if (/--no-verify|\bcommit\b[^]*\s-m\s/i.test(c))
       block("commit with -F <message file in WORK> (and never --no-verify)");
+    // a commit with no change only buys a fresh CI run on code that already failed (#435); same-tree.ps1 checks the
+    // result as well, for the ways to do it without a flag. git accepts shortened flags, so match the prefix.
+    if (
+      /(?<![\w/-])(commit|cherry-pick|rebase|am|revert)(?=\s)[^]*["'\s]--(allow-e|keep-r)/i.test(c) ||
+      /(?<![\w/-])commit-tree(?![\w-])/i.test(c)
+    )
+      block(
+        "no empty commits: a commit without a change is not a CI fix. Fix the cause, use ci-rerun.ps1 for known-flaky specs, or go to Failure",
+      );
     const dirs = [...c.matchAll(/\s-C\s+("([^"]+)"|'([^']+)'|(\S+))/gi)].map((m) =>
       norm(m[2] || m[3] || m[4]),
     );

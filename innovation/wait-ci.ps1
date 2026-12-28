@@ -19,6 +19,8 @@
     class ci-infra) or `MAIN-RED (partly): ...` (fix only what is not on main) above the last line.
   - REFUSED: a required job was skipped, cancelled or never appeared (merge-pr.ps1 would refuse it; this is
     not a test failure on the change).
+  - REFUSED ... SAME-TREE: every job is green, but the same files already failed CI on something that is not
+    known-flaky (same-tree.ps1): a new commit with no change does not get a second try. merge-pr.ps1 refuses it too.
   - PENDING (exit 5): this call's -CallMinutes ran out first (a foreground tool call is killed after 10
     minutes). Call it again with the same arguments; the total wait per head commit is kept in state\ and
     capped at -TimeoutMinutes (then TIMEOUT).
@@ -36,6 +38,7 @@ param(
 )
 . "$PSScriptRoot\lib.ps1"
 . "$PSScriptRoot\gate-rules.ps1"
+. "$PSScriptRoot\same-tree.ps1"      # Test-SameTree
 Start-ScriptLog "wait-ci-$Pr"
 Add-GhToPath
 $Repo = $script:Repo
@@ -108,6 +111,14 @@ try {
         $d = $delays[[math]::Min($i, $delays.Count - 1)]; $i++
         if ((Get-Date).AddSeconds($d + 5) -ge $callEnd) { break }
         Start-Sleep -Seconds $d
+    }
+    if ($v.State -eq 'ok') {
+        $st = Test-SameTree -Repo $Repo -HeadSha $headSha -Branch "$($p.head.ref)"
+        Note "same tree check: ok=$($st.Ok) ($($st.Why))"
+        if (-not $st.Ok) {
+            $line = "WAIT-CI REFUSED $($headSha.Substring(0, 7)) $($st.Why)"
+            Note $line; Write-Output $line; exit 1
+        }
     }
     $line = Format-WaitCiLine -Verdict $v -Sha $headSha -WaitedMinutes $waited -TimeoutMinutes $TimeoutMinutes
     Note $line

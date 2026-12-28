@@ -884,6 +884,10 @@ loop run. A flag file that cannot be read still blocks (fail closed). Rules: `Ge
   GET-only HTTP to known hosts and never the write routes; one command per call; edits only in the loop's
   clone and never to protected paths; no `D:\services` paths or `VITE_*TOKEN` in new code; pushes only to
   `loop/<n>-<slug>`; never `approved`. `node innovation\test-guard.mjs` runs its allow/deny cases.
+- No empty commits to restart failed CI (since 2026-12-27, #435): `guard.mjs` refuses them, and `same-tree.ps1`
+  (used by `wait-ci.ps1` and `merge-pr.ps1`) refuses a green head whose exact files already failed CI, unless only
+  known-flaky specs had failed. The build then ends as `loop:failed`; Ve can re-run the failed run in GitHub to
+  clear it. Tests: `test-same-tree.ps1`.
 - The loop's flow runs no local e2e. `test-gate.ps1 -Step e2e` is kept for manual runs and never touches
   the live service: it sets `CI=1` (no server reuse), ports 5273/8887,
   scratch data for every `*_FILE` / `*_DIR` (including `CATALOG_PRICES_DIR`, which `playwright.config.ts`

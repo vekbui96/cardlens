@@ -555,7 +555,13 @@ checks, plan, branch, gates, PR, merge and deploy. Then you end (section 6).
        failed for infrastructure reasons), add `loop:failed`, remove `loop:in-progress`, leave the PR
        OPEN for Ve, and end the session (nothing was merged; no rollback needed). Report it as in step 12
        (progress done `failed`, Synopsis + Details, `LOOP-ISSUE-END <n> failed`).
-   - `WAIT-CI REFUSED ...` (exit 1): a required job was skipped, cancelled or never appeared: not a test
+     - **Never push a commit without a change to get a fresh CI run** (`--allow-empty`, an amend, a revert of a
+       revert, a new branch with the same files). The guard refuses empty commits, and `wait-ci.ps1` and
+       `merge-pr.ps1` refuse a green head whose files already failed CI on anything but known-flaky specs.
+   - `WAIT-CI REFUSED <sha7> SAME-TREE: ...` or `MERGE-PR REFUSED SAME-TREE: ...`: that rule. Make a real fix (it
+     counts as a fix round), or merge origin/main if it has new commits; if neither applies, go to Failure (class
+     `tests`, naming the failed run and its specs; no rollback needed; leave the PR open) so that Ve sees it.
+   - any other `WAIT-CI REFUSED ...` (exit 1): a required job was skipped, cancelled or never appeared: not a test
      failure. Go to Failure (class `ci-infra`; no rollback needed; leave the PR open).
      **Merge:** `<SCRIPTS>\merge-pr.ps1 -Pr <pr#> -Issue <n> -ExpectString "<string>"` (the same string as
      the gate and the deploy; `-NoVisibleString "<reason>"` instead for a no-visible-string change; neither
