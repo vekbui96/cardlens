@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { ErrorNotice, Panel, Stack } from "../../primitives/index.ts";
+import { ErrorNotice, Panel, Skeleton, Stack } from "../../primitives/index.ts";
 import { graphGeometry } from "../../../models/history.ts";
 import { buildPriceSeries, type PriceSeries } from "../../../models/priceSeries.ts";
 import { usePriceHistory, type PriceHistoryState } from "../../../hooks/usePriceHistory.ts";
@@ -42,7 +42,9 @@ export function PriceHistory({ state }: { state: PriceHistoryState }) {
           <>
             <div className={styles.historyPlot}>
               {state.status === "loading" ? (
-                <div className={styles.historySkeleton} role="status" aria-label="Loading price history" />
+                <div className={styles.historySkeleton} role="status" aria-label="Loading price history">
+                  <Skeleton height="100%" />
+                </div>
               ) : series ? (
                 <Line series={series} />
               ) : (

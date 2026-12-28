@@ -322,8 +322,6 @@
 .historySkeleton {
   position: absolute;
   inset: 0;
-  border-radius: var(--v2-radius-sm);
-  background: var(--v2-surface-raised);
 }
 
 .historyMessage {
