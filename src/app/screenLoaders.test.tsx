@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { act, render, screen } from "@testing-library/react";
 import { Suspense } from "react";
@@ -88,7 +88,7 @@ describe("preloadableScreen", () => {
 
 describe("preloadableScreen after a deploy deleted its chunk", () => {
   const stale = () => new TypeError("Importing a module script failed.");
-  let reload: ReturnType<typeof vi.fn>;
+  let reload: Mock<() => void>;
 
   beforeEach(() => {
     sessionStorage.clear();

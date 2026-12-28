@@ -137,6 +137,17 @@ export function weekChangePct(eur: EurAverages | undefined): number | undefined 
   return pct(eur.avg1, eur.avg7);
 }
 
+/**
+ * One printing's change in percent over a window (avg1 against avg7 or avg30),
+ * or undefined without averages or when either side is under `MOVER_FLOOR_EUR`.
+ */
+export function windowChangePct(eur: EurAverages | undefined, window: MoverWindow): number | undefined {
+  if (!eur) return undefined;
+  const reference = window === 30 ? eur.avg30 : eur.avg7;
+  if (!(eur.avg1 >= MOVER_FLOOR_EUR) || !(reference >= MOVER_FLOOR_EUR)) return undefined;
+  return pct(eur.avg1, reference);
+}
+
 /** "+3.2%" / "−1.8%" / "0.0%". Uses a real minus sign, not a hyphen. */
 export function formatPct(value: number): string {
   const rounded = Math.abs(value) < 0.05 ? 0 : value;

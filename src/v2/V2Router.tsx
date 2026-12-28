@@ -62,6 +62,9 @@ const Scan = lazyWithReload(() => import("./screens/scan/index.ts").then((m) => 
 const WantList = lazyWithReload(() =>
   import("./screens/wantlist/index.ts").then((m) => ({ default: m.WantListScreen })),
 );
+const WatchList = lazyWithReload(() =>
+  import("./screens/watchlist/WatchListScreen.tsx").then((m) => ({ default: m.WatchListScreen })),
+);
 const Insights = lazyWithReload(() =>
   import("./screens/insights/index.ts").then((m) => ({ default: m.InsightsScreen })),
 );
@@ -151,6 +154,8 @@ function render(screen: Screen) {
       return <CardDetails cardId={screen.cardId} {...(screen.summary ? { summary: screen.summary } : {})} />;
     case "wantlist":
       return <WantList />;
+    case "watchlist":
+      return <WatchList />;
     case "insights":
       return <Insights />;
     case "addmany":

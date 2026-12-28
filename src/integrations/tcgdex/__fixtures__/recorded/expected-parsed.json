@@ -1,0 +1,289 @@
+{
+  "sets": [
+    {
+      "id": "miscp",
+      "name": "Miscellaneous Promos",
+      "cardCount": {
+        "total": 1,
+        "official": 1
+      }
+    },
+    {
+      "id": "base1",
+      "name": "Base Set",
+      "cardCount": {
+        "total": 102,
+        "official": 102
+      }
+    },
+    {
+      "id": "base2",
+      "name": "Jungle",
+      "cardCount": {
+        "total": 64,
+        "official": 64
+      }
+    },
+    {
+      "id": "basep",
+      "name": "Wizards Black Star Promos",
+      "cardCount": {
+        "total": 53,
+        "official": 53
+      }
+    },
+    {
+      "id": "wp",
+      "name": "W Promotional",
+      "cardCount": {
+        "total": 7,
+        "official": 7
+      }
+    },
+    {
+      "id": "me04",
+      "name": "Chaos Rising",
+      "cardCount": {
+        "total": 122,
+        "official": 86
+      }
+    },
+    {
+      "id": "me05",
+      "name": "Pitch Black",
+      "cardCount": {
+        "total": 120,
+        "official": 84
+      }
+    },
+    {
+      "id": "30th",
+      "name": "30th Celebration",
+      "cardCount": {
+        "total": 161,
+        "official": 128
+      }
+    },
+    {
+      "id": "30th-c",
+      "name": "30th Classic Collection",
+      "cardCount": {
+        "total": 30,
+        "official": 30
+      }
+    },
+    {
+      "id": "me06",
+      "name": "Delta Reign",
+      "cardCount": {
+        "total": 141,
+        "official": 103
+      }
+    }
+  ],
+  "set": {
+    "id": "sv03.5",
+    "name": "151",
+    "cardCount": {
+      "total": 207,
+      "official": 165
+    },
+    "cards": [
+      {
+        "id": "sv03.5-001",
+        "localId": "001",
+        "name": "Bulbasaur"
+      },
+      {
+        "id": "sv03.5-002",
+        "localId": "002",
+        "name": "Ivysaur"
+      },
+      {
+        "id": "sv03.5-003",
+        "localId": "003",
+        "name": "Venusaur ex"
+      },
+      {
+        "id": "sv03.5-004",
+        "localId": "004",
+        "name": "Charmander"
+      },
+      {
+        "id": "sv03.5-005",
+        "localId": "005",
+        "name": "Charmeleon"
+      },
+      {
+        "id": "sv03.5-006",
+        "localId": "006",
+        "name": "Charizard ex"
+      }
+    ]
+  },
+  "card-sv03.5-006": {
+    "id": "sv03.5-006",
+    "localId": "006",
+    "name": "Charizard ex",
+    "rarity": "Double rare",
+    "variants_detailed": [
+      {
+        "type": "holo",
+        "size": "standard",
+        "variantId": "jr7oetx1mqug9"
+      }
+    ],
+    "pricing": {
+      "tcgplayer": {
+        "unit": "USD",
+        "updated": "2026-12-14T12:24:06.073Z",
+        "holofoil": {
+          "productId": 502558,
+          "lowPrice": 5.49,
+          "midPrice": 9.01,
+          "highPrice": 128.35,
+          "marketPrice": 8.78,
+          "directLowPrice": 14.97
+        }
+      },
+      "cardmarket": {
+        "updated": "2026-12-14T12:23:52.585Z",
+        "unit": "EUR",
+        "idProduct": 733601,
+        "avg": 8.03,
+        "low": 3.44,
+        "trend": 8.27,
+        "avg1": 10.28,
+        "avg7": 8.67,
+        "avg30": 8.08,
+        "avg-holo": null,
+        "low-holo": null,
+        "trend-holo": 0,
+        "avg1-holo": null,
+        "avg7-holo": null,
+        "avg30-holo": null
+      }
+    }
+  },
+  "card-sv08.5-001": {
+    "id": "sv08.5-001",
+    "localId": "001",
+    "name": "Exeggcute",
+    "rarity": "Common",
+    "variants_detailed": [
+      {
+        "type": "normal",
+        "size": "standard",
+        "variantId": "endfynwn4n10gzq"
+      },
+      {
+        "type": "reverse",
+        "size": "standard",
+        "variantId": "cm4kqul3x1bwlz1f"
+      },
+      {
+        "type": "reverse",
+        "foil": "pokeball",
+        "size": "standard",
+        "variantId": "3739bbtj3i910y5ynn9xc6ryf"
+      },
+      {
+        "type": "reverse",
+        "foil": "masterball",
+        "size": "standard",
+        "variantId": "2asus05yghmpd1ud1sdmlq3as4e"
+      }
+    ],
+    "pricing": {
+      "tcgplayer": {
+        "unit": "USD",
+        "updated": "2026-12-14T12:24:06.803Z",
+        "normal": {
+          "productId": 610356,
+          "lowPrice": 0.01,
+          "midPrice": 0.15,
+          "highPrice": 19.56,
+          "marketPrice": 0.11,
+          "directLowPrice": 0.01
+        },
+        "reverse-holofoil": {
+          "productId": 610356,
+          "lowPrice": 0.01,
+          "midPrice": 0.2,
+          "highPrice": 999,
+          "marketPrice": 0.17,
+          "directLowPrice": 0.09
+        }
+      },
+      "cardmarket": {
+        "updated": "2026-12-14T12:23:52.575Z",
+        "unit": "EUR",
+        "idProduct": 805390,
+        "avg": 0.02,
+        "low": 0.02,
+        "trend": 0.02,
+        "avg1": 0.02,
+        "avg7": 0.02,
+        "avg30": 0.02,
+        "avg-holo": 0.08,
+        "low-holo": 0.02,
+        "trend-holo": 0.1,
+        "avg1-holo": 0.03,
+        "avg7-holo": 0.05,
+        "avg30-holo": 0.07
+      }
+    }
+  },
+  "card-sm115-1": {
+    "id": "sm115-1",
+    "localId": "1",
+    "name": "Caterpie",
+    "rarity": "Common",
+    "variants_detailed": [
+      {
+        "type": "normal",
+        "size": "standard",
+        "variantId": "generated"
+      }
+    ],
+    "pricing": {
+      "tcgplayer": {
+        "unit": "USD",
+        "updated": "2026-12-14T12:24:03.930Z",
+        "normal": {
+          "productId": 197643,
+          "lowPrice": 0.01,
+          "midPrice": 0.2,
+          "highPrice": 18.82,
+          "marketPrice": 0.17,
+          "directLowPrice": 0.05
+        },
+        "reverse-holofoil": {
+          "productId": 197643,
+          "lowPrice": 0.15,
+          "midPrice": 0.37,
+          "highPrice": 19.56,
+          "marketPrice": 0.36,
+          "directLowPrice": null
+        }
+      },
+      "cardmarket": {
+        "updated": "2026-12-14T12:23:52.553Z",
+        "unit": "EUR",
+        "idProduct": 394607,
+        "avg": 0.06,
+        "low": 0.02,
+        "trend": 0.05,
+        "avg1": 0.05,
+        "avg7": 0.07,
+        "avg30": 0.06,
+        "avg-holo": 0.3,
+        "low-holo": 0.08,
+        "trend-holo": 0.25,
+        "avg1-holo": 0.4,
+        "avg7-holo": 0.18,
+        "avg30-holo": 0.29
+      }
+    }
+  }
+}

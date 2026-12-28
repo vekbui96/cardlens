@@ -19,6 +19,7 @@ import { GrowthChart } from "./GrowthChart.tsx";
 import { MoversPanel } from "./MoversPanel.tsx";
 import { ProgressPanel } from "./ProgressPanel.tsx";
 import { ValueHistoryPanel } from "./ValueChart.tsx";
+import { WatchMovedRow } from "../watchlist/WatchMovedRow.tsx";
 import { ValuePanel } from "./ValuePanel.tsx";
 import { syncNotice } from "./homeSummary.ts";
 import styles from "./Home.module.css";
@@ -212,6 +213,9 @@ export function HomeScreen() {
           void client.invalidateQueries({ queryKey: ["printings-value"] });
         }}
       />
+
+      {/* Only when a watched card moved past the threshold (#434); nothing otherwise. */}
+      <WatchMovedRow />
 
       {/*
         The one destination Home repeats from the nav, and only because it can

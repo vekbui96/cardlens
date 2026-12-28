@@ -28,6 +28,7 @@ const LABELS: Record<ScreenName, string> = {
   // A shared binder is a showcase to the visitor, trade binder or not.
   trade: "Showcase",
   wantlist: "Want list",
+  watchlist: "Watch list",
   insights: "Insights",
   addmany: "Add many cards",
   tradebuilder: "Trade",
