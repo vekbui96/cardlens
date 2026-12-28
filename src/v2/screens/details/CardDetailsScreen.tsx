@@ -27,6 +27,8 @@ import {
 import { printingsOf } from "./printings.ts";
 import { WantCardToggle } from "./WantCardToggle.tsx";
 import { WatchCardToggle } from "./WatchCardToggle.tsx";
+import { PriceHistoryPanel } from "./PriceHistoryPanel.tsx";
+import { isWatching, readPriceWatch } from "../../../storage/priceWatch.ts";
 import {
   neighbours,
   readBrowseList,
@@ -183,6 +185,10 @@ function CardDetailsBody({ cardId, summary }: CardDetailsScreenProps) {
   const sets = useSets();
   const set = useMemo(() => sets.data?.find((s) => s.id === setId), [sets.data, setId]);
 
+  // The body is keyed by card id, so this starts fresh for each card. The toggle
+  // reports changes; the price history shows for watched cards only.
+  const [watching, setWatching] = useState(() => isWatching(readPriceWatch(), cardId));
+
   const held = ownedFinishes(cardId);
   const favorited = isFavorite(cardId);
 
@@ -306,7 +312,7 @@ function CardDetailsBody({ cardId, summary }: CardDetailsScreenProps) {
                 {favorited ? "★ Favourite" : "☆ Favourite"}
               </Chip>
               <WantCardToggle cardId={cardId} />
-              <WatchCardToggle cardId={cardId} />
+              <WatchCardToggle cardId={cardId} onChange={setWatching} />
               <Chip onPress={() => openResults(card.name)}>More cards named {card.name}</Chip>
             </Row>
             {/* The Want list leaves owned cards out. The line is always there,
@@ -317,6 +323,12 @@ function CardDetailsBody({ cardId, summary }: CardDetailsScreenProps) {
           </Stack>
         </Stack>
       </Row>
+
+      {watching ? (
+        <div className={styles.printings} data-testid="price-history-section">
+          <PriceHistoryPanel cardId={cardId} />
+        </div>
+      ) : null}
 
       <div className={styles.printings} data-testid="printings-section">
         <Panel
