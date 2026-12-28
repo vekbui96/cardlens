@@ -7,7 +7,7 @@ import { printingPrice } from "../../../models/printingIndex.ts";
 import { setIdFromCardId } from "../../../utils/cardId.ts";
 import { formatCollector } from "../../../utils/format.ts";
 import { useCardDetails } from "../../../hooks/useCardDetails.ts";
-import { useSetPrintings } from "../../../hooks/useSetPrintings.ts";
+import { useRefreshSetPrintings, useSetPrintings } from "../../../hooks/useSetPrintings.ts";
 import { useSets } from "../../../hooks/useSets.ts";
 import { useNavigation } from "../../../app/NavigationProvider.tsx";
 import { useLibrary } from "../../../app/LibraryProvider.tsx";
@@ -175,6 +175,7 @@ function CardDetailsBody({ cardId, summary }: CardDetailsScreenProps) {
   // Stays true through a retry, so the notice (and its focused button) is not
   // swapped for the skeleton mid-press. See `failedOrRetrying`.
   const printingsFailed = failedOrRetrying(printings);
+  const refreshPrintings = useRefreshSetPrintings(setId, setName);
 
   /*
    * The printed denominator ("223/197") needs the set's own record. This is the
@@ -326,7 +327,16 @@ function CardDetailsBody({ cardId, summary }: CardDetailsScreenProps) {
 
       {watching ? (
         <div className={styles.printings} data-testid="price-history-section">
-          <PriceHistoryPanel cardId={cardId} />
+          <PriceHistoryPanel
+            cardId={cardId}
+            // Until the printings settle the market price is not final either.
+            market={
+              headlineFinish !== undefined && headlinePrice !== undefined && !printings.isLoading
+                ? { finish: headlineFinish, price: headlinePrice }
+                : undefined
+            }
+            onOutOfDate={refreshPrintings}
+          />
         </div>
       ) : null}
 

@@ -305,6 +305,63 @@
   aspect-ratio: 10 / 3;
 }
 
+/* The high and low sit in a fixed column, so the dates below can line up with the line. */
+.historyPlot,
+.historyDates {
+  --history-scale: calc(var(--v2-space-7) * 1.5);
+}
+
+.historyChart {
+  display: grid;
+  grid-template-columns: var(--history-scale) minmax(0, 1fr);
+  height: 100%;
+}
+
+.historyScale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: var(--v2-fg-muted);
+  font-size: var(--v2-fs-small);
+  line-height: var(--v2-lh-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.historyScale b {
+  display: block;
+  color: var(--v2-fg);
+  font-weight: var(--v2-fw-medium);
+}
+
+.historyFlat {
+  margin-block: auto;
+}
+
+.historyLineBox {
+  min-width: 0;
+  min-height: 0;
+}
+
+.historyGuide {
+  stroke: var(--v2-border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.historyDates {
+  display: flex;
+  justify-content: space-between;
+  padding-inline-start: var(--history-scale);
+  color: var(--v2-fg-muted);
+  font-size: var(--v2-fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.historyAmount {
+  color: var(--v2-fg);
+  font-weight: var(--v2-fw-medium);
+}
+
 .historySvg {
   display: block;
   width: 100%;

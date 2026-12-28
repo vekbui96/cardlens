@@ -54,10 +54,15 @@ async function servePrintings(page: Page, options: { failFirst?: number } = {}):
 
 const CARD = "/card/sv3-223";
 
-/** Twelve days in December 2026 with a three-day hole, for the price-history shots. */
+/**
+ * Twelve days in December 2026 with a two-day hole, for the price-history shots.
+ * The last one is the market price above it ($1.50), as it is when both read the
+ * same server copy.
+ */
+const RECORDED = [1.2, 1.38, 1.56, 1.74, 1.92, 1.5, 1.53, 1.68, 1.83, 1.77, 1.62, 1.5];
 const PRICE_DAYS = [1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14].map((d, i) => ({
   day: `2026-12-${String(d).padStart(2, "0")}`,
-  prices: { normal: 1.2 + (i % 5) * 0.15 + i * 0.03 },
+  prices: { normal: RECORDED[i] },
   at: 1_765_000_000_000 + i,
 }));
 
@@ -222,6 +227,34 @@ test.describe("a flaky printing list", () => {
   });
 });
 
+test.describe("a watched card's price history", () => {
+  test("labels the line without moving what is below it", async ({ page }) => {
+    await servePrintings(page);
+    // Held until asked for, so the loading box can be measured against the line.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await connectWithPriceHistory(page);
+    await page.route("**/api/value-history/watch", async (route) => {
+      if (route.request().method() === "GET") await held;
+      await route.fallback();
+    });
+    await openV2(page, CARD);
+    await page.getByRole("button", { name: "+ Watch" }).click();
+    await expect(page.getByRole("status", { name: "Loading price history" })).toBeVisible();
+    const section = page.getByTestId("price-history-section");
+    const before = await section.boundingBox();
+    release();
+
+    await expect(section.getByText("High$1.92")).toBeVisible();
+    await expect(section.getByText("Low$1.20")).toBeVisible();
+    await expect(section.getByText("Dec 1", { exact: true })).toBeVisible();
+    await expect(section.getByText("Dec 14", { exact: true })).toBeVisible();
+    expect((await section.boundingBox())?.height).toBe(before?.height);
+    // Nothing in the panel is wider than the panel.
+    expect(await section.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
+});
+
 test.describe("details @visual", () => {
   test("look like themselves", async ({ page }) => {
     await servePrintings(page);
@@ -275,17 +308,18 @@ test.describe("details @visual", () => {
     await connectWithPriceHistory(page);
     await openV2(page, CARD);
     await page.getByRole("button", { name: "+ Watch" }).click();
-    await expect(page.getByRole("img", { name: /Normal price over 14 days/ })).toBeVisible();
+    await expect(page.getByRole("img", { name: /Normal price from Dec 1 to Dec 14/ })).toBeVisible();
+    await expect(page.getByText(/Last recorded: \$1\.50 on Dec 14/)).toBeVisible();
     await stabiliseForSnapshot(page);
     await expect(page.getByRole("main")).toHaveScreenshot("card-details-price-history.png");
   });
 
-  test("a watched card with one day says not enough days yet", async ({ page }) => {
+  test("a watched card with one day says when the line appears", async ({ page }) => {
     await servePrintings(page);
     await connectWithPriceHistory(page, [{ day: "2026-12-10", prices: { normal: 1.5 }, at: 1 }]);
     await openV2(page, CARD);
     await page.getByRole("button", { name: "+ Watch" }).click();
-    await expect(page.getByText(/Not enough days yet/)).toBeVisible();
+    await expect(page.getByText(/the line appears after two days/)).toBeVisible();
     await stabiliseForSnapshot(page);
     await expect(page.getByRole("main")).toHaveScreenshot("card-details-price-history-short.png");
   });
