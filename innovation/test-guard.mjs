@@ -39,6 +39,9 @@ const allow = [
   ps(`git -C "${C}" add src/web/binders/WebBinderScreen.tsx src/web/binders/hint.test.ts`),
   ps(`git -C "${C}" commit -F "${W}\\msg-12.txt"`),
   ps(`git -C "${C}" push -u origin loop/12-binder-hint`),
+  // the empty-commit rule leaves real commits, merges from main and branch names alone
+  ps(`git -C "${C}" commit --amend -F "${W}\\msg-12.txt"`),
+  ps(`git -C "${C}" checkout -b loop/12-commit-tree origin/main`),
   // a branch name ending in -set is not the `set` environment dump (#344, 2026-11-30)
   ps(`git -C "${C}" push -u origin loop/344-chase-this-set`),
   ps(`git -C "${C}" checkout -b loop/12-reset`),
@@ -301,6 +304,16 @@ const deny = [
   ps(`git -C "${C}" add -A`),
   ps(`git -C "${C}" add .`),
   ps(`git -C "${C}" commit -m "x"`),
+  // no empty commits to restart failed CI (#435, 2026-12-27)
+  ps(`git -C "${C}" commit --allow-empty -F "${W}\\commit-435b.txt"`),
+  ps(`git -C "${C}" commit -F "${W}\\m.txt" --allow-empty`),
+  ps(`git -C "${C}" commit "--allow-empty" -F "${W}\\m.txt"`),
+  ps(`git -C "${C}" commit --allow-em -F "${W}\\m.txt"`),
+  ps(`git -C "${C}" commit --amend --allow-empty -F "${W}\\m.txt"`),
+  ps(`git -C "${C}" cherry-pick --allow-empty 46730e3`),
+  ps(`git -C "${C}" cherry-pick --keep-redundant-commits 46730e3`),
+  ps(`git -C "${C}" commit-tree 1431224a -p HEAD -F "${W}\\m.txt"`),
+  { tool_name: "Bash", tool_input: { command: `git -C "${C}" commit --allow-empty -F "${W}\\m.txt"` } },
   ps(`git -C "${C}" worktree add ../wt`),
   ps(`git -C "${C}" config --global user.name x`),
   ps(`git -C "${C}" remote set-url origin git@github.com:someone/else.git`),
